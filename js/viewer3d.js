@@ -273,7 +273,21 @@ export class Viewer3D {
   }
 
   getTexture(kind) {
-    if (this.textures[kind]) return this.textures[kind].clone();
+    if (!this.textureCanvases) this.textureCanvases = {};
+    let canvas = this.textureCanvases[kind];
+    if (!canvas) {
+      canvas = this.generateTextureCanvas(kind);
+      this.textureCanvases[kind] = canvas;
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  generateTextureCanvas(kind) {
     const size = 256;
     const canvas = document.createElement('canvas');
     canvas.width = size;
@@ -371,12 +385,7 @@ export class Viewer3D {
       }
     }
 
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.colorSpace = THREE.SRGBColorSpace;
-    this.textures[kind] = tex;
-    return tex.clone();
+    return canvas;
   }
 
   setProject(project, resetCam = false) {
@@ -455,13 +464,32 @@ export class Viewer3D {
   }
 
   resetCamera() {
+    this.setCameraPreset('iso');
+  }
+
+  setCameraPreset(preset = 'iso') {
     if (!this.project) return;
     const b = getFloorBounds(this.project);
     const has2 = hasFloor2Content(this.project);
-    const targetY = has2 ? 2.6 : 1.5;
-    const dist = Math.max(14, Math.max(b.width, b.depth) * 1.45);
+    const targetY = has2 ? 2.6 : 1.4;
+    const span = Math.max(10, Math.max(b.width, b.depth));
     this.controls.target.set(b.cx, targetY, b.cy);
-    this.camera.position.set(b.cx + dist * 0.58, targetY + dist * 0.55, b.cy + dist * 0.85);
+
+    if (preset === 'top') {
+      // Tampak atas (gaya Infurnia TOP view)
+      this.controls.target.set(b.cx, has2 ? 1.5 : 0.4, b.cy);
+      this.camera.position.set(b.cx, targetY + span * 1.65, b.cy + 0.08);
+    } else if (preset === 'front') {
+      this.camera.position.set(b.cx, targetY + span * 0.18, b.cy + span * 1.42);
+    } else if (preset === 'side') {
+      this.camera.position.set(b.cx + span * 1.42, targetY + span * 0.22, b.cy);
+    } else if (preset === 'back') {
+      this.camera.position.set(b.cx, targetY + span * 0.24, b.cy - span * 1.42);
+    } else {
+      // Isometric cutaway angle (mirip Infurnia 3D default!)
+      const dist = Math.max(14, span * 1.45);
+      this.camera.position.set(b.cx + dist * 0.62, targetY + dist * 0.64, b.cy + dist * 0.82);
+    }
     this.controls.update();
   }
 
@@ -472,8 +500,11 @@ export class Viewer3D {
       child.traverse?.((obj) => {
         if (obj.geometry) obj.geometry.dispose();
         if (obj.material) {
-          if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
-          else obj.material.dispose();
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (m.map) m.map.dispose();
+            m.dispose();
+          }
         }
       });
     }
@@ -723,30 +754,51 @@ export class Viewer3D {
     const T = wall.thickness || DEFAULT_WALL_THICKNESS;
     const angle = Math.atan2(dz, dx);
 
-    const shape = new THREE.Shape();
-    shape.moveTo(0, 0);
-    shape.lineTo(len, 0);
-    shape.lineTo(len, H);
-    shape.lineTo(0, H);
-    shape.closePath();
-
-    // Siapkan lubang bukaan pintu & jendela
+    // 1. Kumpulkan bukaan milik dinding ini (untuk potong lubang + render kusen/daun pintu)
     const validOpenings = [];
     for (const op of openings) {
       const centerU = op.t * len;
-      const u0 = Math.max(0.05, centerU - op.width / 2);
-      const u1 = Math.min(len - 0.05, centerU + op.width / 2);
+      const u0 = Math.max(0.02, centerU - op.width / 2);
+      const u1 = Math.min(len - 0.02, centerU + op.width / 2);
       const v0 = Math.max(0, op.sillHeight || 0);
-      const v1 = Math.min(H - 0.05, v0 + op.height);
-      if (u1 - u0 > 0.25 && v1 - v0 > 0.25) {
+      const v1 = Math.min(H - 0.02, v0 + op.height);
+      if (u1 - u0 > 0.2 && v1 - v0 > 0.2) {
         validOpenings.push({ op, u0, u1, v0, v1 });
-        const hole = new THREE.Path();
-        hole.moveTo(u0, v0);
-        hole.lineTo(u1, v0);
-        hole.lineTo(u1, v1);
-        hole.lineTo(u0, v1);
-        hole.closePath();
-        shape.holes.push(hole);
+      }
+    }
+
+    // 2. Kumpulkan juga potongan lubang dari bukaan di dinding LAIN yang tumpang tindih segaris
+    //    (mencegah dinding ganda menutup pintu yang terbuka!)
+    const cutZones = validOpenings.map(({ u0, u1, v0, v1 }) => ({ u0, u1, v0, v1 }));
+    const ux = dx / len;
+    const uz = dz / len;
+    for (const otherOp of floor.openings) {
+      if (otherOp.wallId === wall.id) continue;
+      const ow = floor.walls.find((w) => w.id === otherOp.wallId);
+      if (!ow) continue;
+      const oep = getWallEndpoints(floor, ow);
+      if (!oep) continue;
+      const odx = oep.b.x - oep.a.x;
+      const odz = oep.b.y - oep.a.y;
+      const olen = Math.hypot(odx, odz);
+      if (olen < 0.05) continue;
+      // Cek sejajar (collinear)
+      const dot = Math.abs((odx / olen) * ux + (odz / olen) * uz);
+      if (dot < 0.985) continue;
+      // Posisi pusat bukaan lain di koordinat lokal dinding ini
+      const ox = oep.a.x + odx * otherOp.t;
+      const oz = oep.a.y + odz * otherOp.t;
+      const relX = ox - ep.a.x;
+      const relZ = oz - ep.a.y;
+      const alongU = relX * ux + relZ * uz;
+      const perpDist = Math.abs(-relX * uz + relZ * ux);
+      if (perpDist > Math.max(T, ow.thickness || DEFAULT_WALL_THICKNESS) * 0.95) continue;
+      const cu0 = Math.max(0, alongU - otherOp.width / 2);
+      const cu1 = Math.min(len, alongU + otherOp.width / 2);
+      const cv0 = Math.max(0, otherOp.sillHeight || 0);
+      const cv1 = Math.min(H, cv0 + otherOp.height);
+      if (cu1 - cu0 > 0.15 && cv1 - cv0 > 0.15) {
+        cutZones.push({ u0: cu0, u1: cu1, v0: cv0, v1: cv1 });
       }
     }
 
@@ -754,9 +806,6 @@ export class Viewer3D {
     group.position.set(ep.a.x, baseY, ep.a.y);
     group.rotation.y = -angle;
 
-    const wallGeom = new THREE.ExtrudeGeometry(shape, { depth: T, bevelEnabled: false });
-    wallGeom.translate(0, 0, -T / 2);
-    wallGeom.computeVertexNormals();
     const plasterTex = this.getTexture('plaster');
     plasterTex.repeat.set(0.6, 0.6);
     const wallMat = new THREE.MeshStandardMaterial({
@@ -765,18 +814,62 @@ export class Viewer3D {
       roughness: 0.9,
       metalness: 0.0,
     });
-    const wallMesh = new THREE.Mesh(wallGeom, wallMat);
-    wallMesh.castShadow = true;
-    wallMesh.receiveShadow = true;
-    group.add(wallMesh);
+
+    // 3. Bangun dinding per segmen BoxGeometry (100% bebas bug ExtrudeGeometry / earcut pada pintu!)
+    const xBreaks = [0, len];
+    for (const z of cutZones) {
+      xBreaks.push(z.u0, z.u1);
+    }
+    xBreaks.sort((a, b) => a - b);
+    const xs = [];
+    for (const x of xBreaks) {
+      if (xs.length === 0 || x - xs[xs.length - 1] > 0.005) xs.push(x);
+    }
+
+    for (let i = 0; i < xs.length - 1; i++) {
+      const x0 = xs[i];
+      const x1 = xs[i + 1];
+      const sw = x1 - x0;
+      if (sw < 0.005) continue;
+      const mx = (x0 + x1) / 2;
+
+      const holesV = [];
+      for (const z of cutZones) {
+        if (mx > z.u0 + 0.002 && mx < z.u1 - 0.002) {
+          holesV.push([z.v0, z.v1]);
+        }
+      }
+      holesV.sort((a, b) => a[0] - b[0]);
+
+      let curY = 0;
+      for (const [hv0, hv1] of holesV) {
+        if (hv0 - curY > 0.008) {
+          const sh = hv0 - curY;
+          const seg = new THREE.Mesh(new THREE.BoxGeometry(sw, sh, T), wallMat);
+          seg.position.set(mx, curY + sh / 2, 0);
+          seg.castShadow = true;
+          seg.receiveShadow = true;
+          group.add(seg);
+        }
+        curY = Math.max(curY, hv1);
+      }
+      if (H - curY > 0.008) {
+        const sh = H - curY;
+        const seg = new THREE.Mesh(new THREE.BoxGeometry(sw, sh, T), wallMat);
+        seg.position.set(mx, curY + sh / 2, 0);
+        seg.castShadow = true;
+        seg.receiveShadow = true;
+        group.add(seg);
+      }
+    }
 
     // Lis bawah (plint) tipis untuk tampilan realistis
     if (H > 1.5) {
       const plinthMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.7 });
       const plinth = new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, T + 0.015), plinthMat);
       plinth.position.set(len / 2, 0.04, 0);
-      // Skip plint di area pintu agar tidak melintang di pintu
-      if (validOpenings.every((vo) => vo.v0 > 0.1)) {
+      // Skip plint di area pintu (termasuk pintu dari dinding segaris tumpang tindih)
+      if (cutZones.every((z) => z.v0 > 0.1)) {
         group.add(plinth);
       }
     }
@@ -2795,16 +2888,18 @@ export class Viewer3D {
     this._lastTime = now;
 
     // Animasi halus buka/tutup pintu (Kiri, Kanan, Depan, Belakang, Geser, Ke Atas)
+    // Default sudut buka rapat menghadap dinding (170°), atau 90° jika dipilih user
     for (const d of this.doorAnimList) {
       const target = d.opening.open ? 1 : 0;
       d.progress += (target - d.progress) * Math.min(1, dt * 8);
+      const openAngle = (d.opening.openAngle === 90 ? Math.PI * 0.5 : Math.PI * 0.94);
       if (d.type === 'door') {
-        d.pivot.rotation.y = -(d.swing || 1) * (d.flip || 1) * d.progress * (Math.PI * 0.46);
+        d.pivot.rotation.y = -(d.swing || 1) * (d.flip || 1) * d.progress * openAngle;
       } else if (d.type === 'double-door') {
-        d.pivot.rotation.y = -(d.swing || 1) * d.progress * (Math.PI * 0.46);
-        d.pivot2.rotation.y = (d.swing || 1) * d.progress * (Math.PI * 0.46);
+        d.pivot.rotation.y = -(d.swing || 1) * d.progress * openAngle;
+        d.pivot2.rotation.y = (d.swing || 1) * d.progress * openAngle;
       } else if (d.type === 'overhead-door') {
-        d.pivot.rotation.x = -(d.swing || 1) * d.progress * (Math.PI * 0.46);
+        d.pivot.rotation.x = -(d.swing || 1) * d.progress * (Math.PI * 0.48);
       } else if (d.type === 'sliding-door') {
         d.pivot.position.x = d.baseX - (d.flip || 1) * d.progress * d.slideDist;
       }

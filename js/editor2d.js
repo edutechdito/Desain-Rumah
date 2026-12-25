@@ -758,8 +758,8 @@ export class Editor2D {
     const w = this.canvas.clientWidth || 800;
     const h = this.canvas.clientHeight || 600;
 
-    // Background blueprint terang yang bersih
-    ctx.fillStyle = '#f1f5f9';
+    // Background blueprint studio terang bersih (gaya FloorCraft)
+    ctx.fillStyle = '#f8fafc';
     ctx.fillRect(0, 0, w, h);
 
     this.drawGrid(ctx, w, h);

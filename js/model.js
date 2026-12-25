@@ -553,6 +553,137 @@ export function getBuildingStats(project) {
   return { totalArea, wallCount, doorCount, windowCount, floorCount: hasFloor2 ? 2 : 1, maxFloors: maxF };
 }
 
+export function isOutdoorRoom(room) {
+  if (!room) return false;
+  if (room.isTerrace || room.noCeiling) return true;
+  if (room.floorMaterial === 'grass' || room.floorMaterial === 'concrete') return true;
+  return /teras|balkon|taman|carport|garasi|halaman/i.test(room.name || '');
+}
+
+export function getDetailedAreaSummary(project) {
+  const maxF = project.maxFloors === 2 ? 2 : 1;
+  const buildFloorSummary = (fNum) => {
+    const fl = getFloor(project, fNum);
+    const rooms = [];
+    let indoor = 0;
+    let outdoor = 0;
+    for (const r of fl.rooms) {
+      const area = computePolygonArea(r.points);
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const p of r.points || []) {
+        minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+        minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+      }
+      const width = isFinite(minX) ? Math.max(0, maxX - minX) : 0;
+      const depth = isFinite(minY) ? Math.max(0, maxY - minY) : 0;
+      const outdoorFlag = isOutdoorRoom(r);
+      if (outdoorFlag) outdoor += area;
+      else indoor += area;
+      rooms.push({ id: r.id, floor: fNum, name: r.name || 'Ruang', width, depth, area, isOutdoor: outdoorFlag });
+    }
+    return { floor: fNum, indoor, outdoor, total: indoor + outdoor, rooms };
+  };
+
+  const f1 = buildFloorSummary(1);
+  const f2 = maxF === 2 ? buildFloorSummary(2) : { floor: 2, indoor: 0, outdoor: 0, total: 0, rooms: [] };
+  const grandIndoor = f1.indoor + f2.indoor;
+  const grandOutdoor = f1.outdoor + f2.outdoor;
+  return {
+    maxFloors: maxF,
+    floor1: f1,
+    floor2: f2,
+    grandIndoor,
+    grandOutdoor,
+    grandTotal: grandIndoor + grandOutdoor,
+  };
+}
+
+export const QUICK_ROOM_PRESETS = [
+  { id: 'tamu', label: 'Ruang Tamu', icon: '🛋️', width: 4.0, depth: 3.5, material: 'tile', color: '#eae3d8', isTerrace: false },
+  { id: 'kamar', label: 'Kamar Tidur', icon: '🛏️', width: 3.5, depth: 3.2, material: 'wood', color: '#c49a6c', isTerrace: false },
+  { id: 'dapur', label: 'Dapur', icon: '🍳', width: 3.0, depth: 2.8, material: 'tile', color: '#ded8ce', isTerrace: false },
+  { id: 'km', label: 'Kamar Mandi', icon: '🚿', width: 1.8, depth: 2.0, material: 'bathroom', color: '#cbd5e1', isTerrace: false },
+  { id: 'teras', label: 'Teras', icon: '🌿', width: 4.0, depth: 2.0, material: 'concrete', color: '#b0b8c1', isTerrace: true },
+  { id: 'balkon', label: 'Balkon', icon: '🌇', width: 3.5, depth: 1.8, material: 'concrete', color: '#aeb6bf', isTerrace: true },
+  { id: 'kerja', label: 'Ruang Kerja', icon: '💼', width: 3.0, depth: 2.6, material: 'wood', color: '#c79f72', isTerrace: false },
+  { id: 'carport', label: 'Carport', icon: '🚗', width: 3.4, depth: 4.8, material: 'concrete', color: '#94a3b8', isTerrace: true },
+];
+
+export function resizeRoomByDelta(floor, roomId, dw = 0, dd = 0) {
+  const room = floor.rooms.find((r) => r.id === roomId);
+  if (!room || !room.points || room.points.length < 3) return false;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const p of room.points) {
+    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+  }
+  const curW = maxX - minX;
+  const curD = maxY - minY;
+  const newW = Math.max(1.0, Math.min(24, curW + dw));
+  const newD = Math.max(1.0, Math.min(24, curD + dd));
+  if (Math.abs(newW - curW) < 0.01 && Math.abs(newD - curD) < 0.01) return false;
+
+  const newMaxX = roundCoord(minX + newW);
+  const newMaxY = roundCoord(minY + newD);
+  const tol = 0.08;
+
+  // Geser dinding-dinding yang menempel di tepi kanan/bawah ruangan ini
+  const touchedNodes = new Set();
+  for (const n of floor.nodes) {
+    const onX = n.x >= minX - tol && n.x <= maxX + tol;
+    const onY = n.y >= minY - tol && n.y <= maxY + tol;
+    if (onX && onY) {
+      if (Math.abs(n.x - maxX) <= tol && Math.abs(newW - curW) > 0.01) {
+        n.x = newMaxX;
+        touchedNodes.add(n.id);
+      }
+      if (Math.abs(n.y - maxY) <= tol && Math.abs(newD - curD) > 0.01) {
+        n.y = newMaxY;
+        touchedNodes.add(n.id);
+      }
+    }
+  }
+
+  for (const p of room.points) {
+    if (Math.abs(p.x - maxX) <= tol) p.x = newMaxX;
+    if (Math.abs(p.y - maxY) <= tol) p.y = newMaxY;
+  }
+  return true;
+}
+
+export function duplicateSelectedItem(floor, selected) {
+  if (!selected) return null;
+  if (selected.kind === 'furniture') {
+    const src = floor.furniture.find((f) => f.id === selected.id);
+    if (!src) return null;
+    const copy = {
+      ...src,
+      id: genId('f'),
+      x: roundCoord(src.x + 0.6),
+      y: roundCoord(src.y + 0.6),
+    };
+    floor.furniture.push(copy);
+    return { kind: 'furniture', id: copy.id };
+  }
+  if (selected.kind === 'room') {
+    const src = floor.rooms.find((r) => r.id === selected.id);
+    if (!src) return null;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const p of src.points) {
+      minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+      minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+    }
+    const w = maxX - minX;
+    const d = maxY - minY;
+    const opts = { name: `${src.name} (Salinan)`, floorMaterial: src.floorMaterial, floorColor: src.floorColor };
+    const created = src.isTerrace || src.noCeiling
+      ? addFloorSlab(floor, maxX + 0.3, minY, maxX + 0.3 + w, minY + d, opts)
+      : addRoomBox(floor, maxX + 0.2, minY, maxX + 0.2 + w, minY + d, opts);
+    return created ? { kind: 'room', id: created.id } : null;
+  }
+  return null;
+}
+
 export function hasFloor2Content(project) {
   if (project.maxFloors !== 2) return false;
   const f2 = getFloor(project, 2);
@@ -684,15 +815,35 @@ export function getCollisionSegments(project, floorNum) {
     const len = Math.hypot(dx, dy);
     if (len < 0.05) continue;
 
-    // Kumpulkan bukaan pintu yang sedang TERBUKA sehingga bisa dilewati
+    // Kumpulkan bukaan pintu yang sedang TERBUKA (termasuk dinding segaris tumpang tindih!)
     const openGaps = [];
+    const ux = dx / len;
+    const uy = dy / len;
     for (const op of floor.openings) {
-      if (op.wallId !== wall.id) continue;
-      if (op.type === 'window') continue;
-      if (!op.open) continue;
-      const center = op.t * len;
-      const half = Math.max(0.25, op.width * 0.48);
-      openGaps.push([Math.max(0, center - half), Math.min(len, center + half)]);
+      if (op.type === 'window' || !op.open) continue;
+      if (op.wallId === wall.id) {
+        const center = op.t * len;
+        const half = Math.max(0.25, op.width * 0.48);
+        openGaps.push([Math.max(0, center - half), Math.min(len, center + half)]);
+      } else {
+        const ow = floor.walls.find((w) => w.id === op.wallId);
+        const oep = ow ? getWallEndpoints(floor, ow) : null;
+        if (!ow || !oep) continue;
+        const odx = oep.b.x - oep.a.x;
+        const ody = oep.b.y - oep.a.y;
+        const olen = Math.hypot(odx, ody);
+        if (olen < 0.05) continue;
+        if (Math.abs((odx / olen) * ux + (ody / olen) * uy) < 0.985) continue;
+        const relX = oep.a.x + odx * op.t - ep.a.x;
+        const relY = oep.a.y + ody * op.t - ep.a.y;
+        const along = relX * ux + relY * uy;
+        const perp = Math.abs(-relX * uy + relY * ux);
+        if (perp > Math.max(wall.thickness || DEFAULT_WALL_THICKNESS, ow.thickness || DEFAULT_WALL_THICKNESS) * 0.95) continue;
+        const half = Math.max(0.25, op.width * 0.48);
+        if (along + half > 0 && along - half < len) {
+          openGaps.push([Math.max(0, along - half), Math.min(len, along + half)]);
+        }
+      }
     }
     openGaps.sort((a, b) => a[0] - b[0]);
 
