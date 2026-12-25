@@ -764,16 +764,18 @@ export class Editor2D {
       this.drawRoom(ctx, room, this.selected?.kind === 'room' && this.selected.id === room.id);
     }
 
-    // 2. Tangga (tampilkan juga tangga lantai 1 sebagai lubang di lantai 2)
-    const stairsToDraw =
-      this.project.activeFloor === 1 ? activeFloor.stairs : getFloor(this.project, 1).stairs;
-    for (const st of stairsToDraw) {
-      this.drawStair(
-        ctx,
-        st,
-        this.selected?.kind === 'stair' && this.selected.id === st.id,
-        this.project.activeFloor === 2
-      );
+    // 2. Tangga (hanya ditampilkan saat mode 2 lantai aktif)
+    if (this.project.maxFloors === 2) {
+      const stairsToDraw =
+        this.project.activeFloor === 1 ? activeFloor.stairs : getFloor(this.project, 1).stairs;
+      for (const st of stairsToDraw) {
+        this.drawStair(
+          ctx,
+          st,
+          this.selected?.kind === 'stair' && this.selected.id === st.id,
+          this.project.activeFloor === 2
+        );
+      }
     }
 
     // 3. Furnitur
@@ -1111,40 +1113,92 @@ export class Editor2D {
     ctx.translate(sc.x, sc.y);
     ctx.rotate(item.rotation || 0);
 
-    if (item.kind === 'plant') {
+    if (item.kind === 'plant' || item.kind === 'water-tank' || item.kind === 'floor-lamp') {
       ctx.beginPath();
       ctx.arc(0, 0, Math.max(8, wPx * 0.48), 0, Math.PI * 2);
-      ctx.fillStyle = '#22c55e';
+      ctx.fillStyle =
+        item.kind === 'plant' ? '#22c55e' : item.kind === 'water-tank' ? item.color || '#0284c7' : '#fde68a';
+      ctx.globalAlpha = 0.88;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = isSelected ? '#0284c7' : item.kind === 'plant' ? '#166534' : '#0f172a';
+      ctx.lineWidth = isSelected ? 2.5 : 1.5;
+      ctx.stroke();
+    } else if (item.kind === 'coffee-table') {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, wPx / 2, dPx / 2, 0, 0, Math.PI * 2);
+      ctx.fillStyle = item.color || '#8b5a2b';
       ctx.globalAlpha = 0.85;
       ctx.fill();
       ctx.globalAlpha = 1;
-      ctx.strokeStyle = isSelected ? '#0284c7' : '#166534';
-      ctx.lineWidth = isSelected ? 2.5 : 1.5;
+      ctx.strokeStyle = isSelected ? '#0284c7' : 'rgba(15,23,42,0.6)';
+      ctx.lineWidth = isSelected ? 2.5 : 1.3;
       ctx.stroke();
     } else {
       ctx.fillStyle = item.color || '#64748b';
-      ctx.globalAlpha = 0.82;
+      ctx.globalAlpha = item.kind === 'rug' ? 0.48 : 0.82;
       ctx.fillRect(-wPx / 2, -dPx / 2, wPx, dPx);
       ctx.globalAlpha = 1;
       ctx.strokeStyle = isSelected ? '#0284c7' : 'rgba(15,23,42,0.55)';
       ctx.lineWidth = isSelected ? 2.5 : 1.2;
       ctx.strokeRect(-wPx / 2, -dPx / 2, wPx, dPx);
 
-      // Detail bantal kasur / kap mobil agar mudah dikenali di 2D
+      // Detail simbol arsitektural 2D agar mudah dikenali
       if (item.kind === 'bed') {
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(-wPx * 0.42, -dPx * 0.44, wPx * 0.36, dPx * 0.22);
         ctx.fillRect(wPx * 0.06, -dPx * 0.44, wPx * 0.36, dPx * 0.22);
-      } else if (item.kind === 'sofa') {
+      } else if (item.kind === 'single-bed') {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(-wPx * 0.34, -dPx * 0.44, wPx * 0.68, dPx * 0.2);
+      } else if (item.kind === 'sofa' || item.kind === 'armchair') {
         ctx.fillStyle = 'rgba(255,255,255,0.22)';
         ctx.fillRect(-wPx * 0.46, -dPx * 0.42, wPx * 0.92, dPx * 0.26);
       } else if (item.kind === 'car') {
         ctx.fillStyle = 'rgba(186,230,253,0.75)';
         ctx.fillRect(-wPx * 0.4, -dPx * 0.16, wPx * 0.8, dPx * 0.36);
+      } else if (item.kind === 'stove') {
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 1.4;
+        for (const sx of [-0.22, 0.22]) {
+          for (const sy of [-0.2, 0.2]) {
+            ctx.beginPath();
+            ctx.arc(wPx * sx, dPx * sy, Math.min(wPx, dPx) * 0.13, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+      } else if (item.kind === 'shower') {
+        ctx.strokeStyle = '#0284c7';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(-wPx / 2, -dPx / 2);
+        ctx.lineTo(wPx / 2, dPx / 2);
+        ctx.moveTo(wPx / 2, -dPx / 2);
+        ctx.lineTo(-wPx / 2, dPx / 2);
+        ctx.stroke();
+      } else if (item.kind === 'bathtub') {
+        ctx.fillStyle = '#bae6fd';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, wPx * 0.36, dPx * 0.4, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (item.kind === 'washing-machine') {
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.min(wPx, dPx) * 0.28, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (item.kind === 'toilet') {
+        ctx.fillStyle = '#e2e8f0';
+        ctx.beginPath();
+        ctx.ellipse(0, dPx * 0.1, wPx * 0.38, dPx * 0.32, 0, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
 
-    if (this.scale >= 34 && item.kind !== 'chair' && item.kind !== 'plant') {
+    if (
+      this.scale >= 34 &&
+      !['chair', 'plant', 'floor-lamp', 'nightstand', 'rug'].includes(item.kind)
+    ) {
       ctx.fillStyle = '#0f172a';
       ctx.font = '600 9px system-ui, sans-serif';
       ctx.textAlign = 'center';

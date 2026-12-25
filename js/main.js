@@ -4,14 +4,16 @@ import {
   getFloor,
   getBuildingStats,
   validateProject,
+  copyFloor1OutlineToFloor2,
   FURNITURE_CATALOG,
+  FURNITURE_CATEGORIES,
   ROOM_MATERIALS,
   hasFloor2Content,
 } from './model.js';
-import { TEMPLATES, createMinimalist2StoryTemplate } from './templates.js';
+import { TEMPLATES, createType45Template } from './templates.js';
 import { Editor2D } from './editor2d.js';
 
-const STORAGE_KEY = 'denahkita_3d_project_v1';
+const STORAGE_KEY = 'denahkita_3d_project_v2';
 
 const TOOL_HINTS = {
   select: 'Ketuk objek untuk ubah properti • Seret titik sudut dinding untuk ubah bentuk',
@@ -27,7 +29,8 @@ const TOOL_HINTS = {
   delete: 'Ketuk dinding, pintu, jendela, ruang, tangga, atau furnitur untuk menghapus',
 };
 
-let project = loadFromStorage() || createMinimalist2StoryTemplate();
+const savedProject = loadFromStorage();
+let project = savedProject || createType45Template();
 let currentMode = '2d'; // '2d' | '3d' | 'walk'
 let undoStack = [];
 let redoStack = [];
@@ -74,6 +77,12 @@ const el = {
   resetAutoSaveBtn: document.getElementById('resetAutoSaveBtn'),
   toast: document.getElementById('toast'),
   cdnErrorBanner: document.getElementById('cdnErrorBanner'),
+  floorTabs2d: document.getElementById('floorTabs2d'),
+  stairToolBtn: document.getElementById('stairToolBtn'),
+  copyF1Btn: document.getElementById('copyF1Btn'),
+  floorFilter3d: document.getElementById('floorFilter3d'),
+  welcomeModal: document.getElementById('welcomeModal'),
+  closeWelcomeBtn: document.getElementById('closeWelcomeBtn'),
 };
 
 function showToast(msg) {
@@ -118,9 +127,28 @@ function updateUndoButtons() {
 }
 
 function refreshStatsAndLabels() {
+  const maxF = project.maxFloors === 2 ? 2 : 1;
+  if (maxF === 1 && project.activeFloor === 2) project.activeFloor = 1;
+
   el.projectNameLabel.textContent = project.name || 'Rumah Baru';
   const st = getBuildingStats(project);
-  el.statsBadge.textContent = `Luas: ${st.totalArea.toFixed(1)} m² • ${st.floorCount} Lt • ${st.doorCount} Pintu • ${st.windowCount} Jendela`;
+  el.statsBadge.textContent = `Luas: ${st.totalArea.toFixed(1)} m² • ${maxF} Lt • ${st.doorCount} Pintu • ${st.windowCount} Jendela`;
+
+  document.querySelectorAll('.fc-btn').forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.dataset.maxFloors) === maxF);
+  });
+  document.querySelectorAll('.floor-count-modal-btn').forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.dataset.modalFloors) === maxF);
+  });
+
+  el.floorTabs2d.classList.toggle('hidden', maxF !== 2);
+  el.stairToolBtn.classList.toggle('hidden', maxF !== 2);
+  el.floorFilter3d.classList.toggle('hidden', maxF !== 2);
+
+  const f2 = getFloor(project, 2);
+  const f1 = getFloor(project, 1);
+  const showCopyF1 = maxF === 2 && project.activeFloor === 2 && f2.walls.length === 0 && f1.walls.length > 0;
+  el.copyF1Btn.classList.toggle('hidden', !showCopyF1);
 
   document.querySelectorAll('.floor-tab').forEach((btn) => {
     btn.classList.toggle('active', Number(btn.dataset.editFloor) === project.activeFloor);
@@ -131,7 +159,38 @@ function refreshStatsAndLabels() {
   });
 }
 
+function setMaxFloors(count) {
+  const next = count === 2 ? 2 : 1;
+  if (project.maxFloors === next) return;
+  pushUndo();
+  project.maxFloors = next;
+  if (next === 1) {
+    project.activeFloor = 1;
+    if (editor2d.tool === 'stair') {
+      editor2d.setTool('select');
+      document.querySelectorAll('.tool-btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.tool === 'select');
+      });
+    }
+    viewer3d?.setVisibleFloorMode('all');
+    document.querySelectorAll('[data-show-floor]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.showFloor === 'all');
+    });
+    showToast('Mode 1 Lantai aktif (Lantai 2 disembunyikan)');
+  } else {
+    showToast('Mode 2 Lantai aktif — pilih tab Lt 2 untuk menggambar lantai atas');
+  }
+  editor2d.clearSelection();
+  syncProjectToViews(false);
+}
+
 function syncProjectToViews(refit = false) {
+  if (project.maxFloors !== 2 && viewer3d && viewer3d.visibleFloorMode !== 'all') {
+    viewer3d.setVisibleFloorMode('all');
+    document.querySelectorAll('[data-show-floor]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.showFloor === 'all');
+    });
+  }
   editor2d.setProject(project, refit);
   if (viewer3d) viewer3d.setProject(project, refit);
   if (walkthrough) walkthrough.refreshCollision();
@@ -242,20 +301,52 @@ async function switchMode(mode) {
   }
 }
 
-// Daftar Furnitur
-function buildFurniturePicker() {
-  el.furnitureList.innerHTML = '';
-  for (const spec of FURNITURE_CATALOG) {
+// Daftar Furnitur dengan Filter Kategori (Tamu, Kamar, Dapur, KM, Luar)
+let activeFurnCategory = 'all';
+let selectedFurnKind = 'sofa';
+
+function renderFurnitureItems() {
+  const itemsWrap = el.furnitureList.querySelector('.fp-items');
+  if (!itemsWrap) return;
+  itemsWrap.innerHTML = '';
+  const list =
+    activeFurnCategory === 'all'
+      ? FURNITURE_CATALOG
+      : FURNITURE_CATALOG.filter((f) => f.category === activeFurnCategory);
+  for (const spec of list) {
     const btn = document.createElement('button');
-    btn.className = `fp-item${spec.kind === 'sofa' ? ' active' : ''}`;
+    btn.className = `fp-item${spec.kind === selectedFurnKind ? ' active' : ''}`;
     btn.textContent = spec.label;
     btn.addEventListener('click', () => {
-      document.querySelectorAll('.fp-item').forEach((b) => b.classList.remove('active'));
+      selectedFurnKind = spec.kind;
+      itemsWrap.querySelectorAll('.fp-item').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       editor2d.setFurnitureKind(spec.kind);
     });
-    el.furnitureList.appendChild(btn);
+    itemsWrap.appendChild(btn);
   }
+}
+
+function buildFurniturePicker() {
+  el.furnitureList.innerHTML = '';
+  const catBar = document.createElement('div');
+  catBar.className = 'fp-cats';
+  for (const cat of FURNITURE_CATEGORIES) {
+    const btn = document.createElement('button');
+    btn.className = `fp-cat${cat.id === activeFurnCategory ? ' active' : ''}`;
+    btn.textContent = cat.label;
+    btn.addEventListener('click', () => {
+      activeFurnCategory = cat.id;
+      catBar.querySelectorAll('.fp-cat').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderFurnitureItems();
+    });
+    catBar.appendChild(btn);
+  }
+  const itemsWrap = document.createElement('div');
+  itemsWrap.className = 'fp-items';
+  el.furnitureList.append(catBar, itemsWrap);
+  renderFurnitureItems();
 }
 buildFurniturePicker();
 
@@ -492,6 +583,24 @@ document.querySelectorAll('.mode-btn').forEach((btn) => {
   btn.addEventListener('click', () => switchMode(btn.dataset.mode));
 });
 
+document.querySelectorAll('.fc-btn').forEach((btn) => {
+  btn.addEventListener('click', () => setMaxFloors(Number(btn.dataset.maxFloors)));
+});
+
+document.querySelectorAll('.floor-count-modal-btn').forEach((btn) => {
+  btn.addEventListener('click', () => setMaxFloors(Number(btn.dataset.modalFloors)));
+});
+
+el.copyF1Btn.addEventListener('click', () => {
+  pushUndo();
+  copyFloor1OutlineToFloor2(project);
+  editor2d.markDirty();
+  if (viewer3d) viewer3d.rebuild();
+  refreshStatsAndLabels();
+  scheduleSave();
+  showToast('Dinding Lantai 1 disalin ke Lantai 2');
+});
+
 document.querySelectorAll('.floor-tab').forEach((btn) => {
   btn.addEventListener('click', () => {
     const fNum = Number(btn.dataset.editFloor) === 2 ? 2 : 1;
@@ -660,13 +769,32 @@ el.screenshotBtn.addEventListener('click', () => {
 });
 
 el.resetAutoSaveBtn.addEventListener('click', () => {
-  pushUndo();
   localStorage.removeItem(STORAGE_KEY);
-  project = createMinimalist2StoryTemplate();
   el.menuModal.classList.add('hidden');
-  syncProjectToViews(true);
-  showToast('Dikembalikan ke template demo 2 lantai');
+  el.welcomeModal.classList.remove('hidden');
 });
+
+// Modal pilihan jumlah lantai saat pertama kali dibuka
+el.closeWelcomeBtn.addEventListener('click', () => el.welcomeModal.classList.add('hidden'));
+el.welcomeModal.addEventListener('click', (e) => {
+  if (e.target === el.welcomeModal) el.welcomeModal.classList.add('hidden');
+});
+document.querySelectorAll('[data-pick-template]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const tpl = TEMPLATES.find((t) => t.id === btn.dataset.pickTemplate);
+    if (!tpl) return;
+    pushUndo();
+    project = tpl.create();
+    el.welcomeModal.classList.add('hidden');
+    syncProjectToViews(true);
+    editor2d.clearSelection();
+    showToast(`Membuka ${tpl.label}`);
+  });
+});
+
+if (!savedProject) {
+  el.welcomeModal.classList.remove('hidden');
+}
 
 // Shortcut Keyboard Global
 window.addEventListener('keydown', (e) => {

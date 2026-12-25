@@ -110,8 +110,10 @@ export class WalkthroughController {
 
   updateFloorIndicator() {
     if (this.ui.floorLabel) this.ui.floorLabel.textContent = `Lantai ${this.currentFloor}`;
+    const has2 = this.project && hasFloor2Content(this.project);
     this.ui.f1Btn?.classList.toggle('active', this.currentFloor === 1);
     this.ui.f2Btn?.classList.toggle('active', this.currentFloor === 2);
+    if (this.ui.f2Btn) this.ui.f2Btn.classList.toggle('hidden', !has2);
   }
 
   toggleNearestDoor() {
@@ -290,6 +292,16 @@ export class WalkthroughController {
   }
 
   updateStairElevation() {
+    if (!hasFloor2Content(this.project)) {
+      this.onStair = false;
+      this.targetGroundY = 0;
+      if (this.currentFloor !== 1) {
+        this.currentFloor = 1;
+        this.collisionDirty = true;
+        this.updateFloorIndicator();
+      }
+      return;
+    }
     const f1 = getFloor(this.project, 1);
     const stepH = getFloorStepHeight(this.project);
     let hitStair = false;
@@ -424,11 +436,13 @@ export class WalkthroughController {
       ctx.stroke();
     }
 
-    // Tangga
-    const f1 = getFloor(this.project, 1);
-    ctx.fillStyle = 'rgba(245, 158, 11, 0.55)';
-    for (const st of f1.stairs) {
-      ctx.fillRect(toMX(st.x) - 5, toMY(st.y) - 9, 10, 18);
+    // Tangga (hanya jika mode 2 lantai aktif)
+    if (hasFloor2Content(this.project)) {
+      const f1 = getFloor(this.project, 1);
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.55)';
+      for (const st of f1.stairs) {
+        ctx.fillRect(toMX(st.x) - 5, toMY(st.y) - 9, 10, 18);
+      }
     }
 
     // Arah pandang pemain (cone)

@@ -32,7 +32,7 @@ function addOpeningAtWall(floor, x1, y1, x2, y2, type, t, opts = {}) {
 }
 
 export function createMinimalist2StoryTemplate() {
-  const project = createEmptyProject('Rumah Minimalis 2 Lantai');
+  const project = createEmptyProject('Rumah Minimalis 2 Lantai', 2);
   project.roofStyle = 'hip';
   project.roofColor = '#543c32';
   project.wallHeight = 3.2;
@@ -192,10 +192,10 @@ export function createMinimalist2StoryTemplate() {
 }
 
 export function createType45Template() {
-  const project = createEmptyProject('Rumah Tipe 45 (1 Lantai)');
-  project.roofStyle = 'gable';
+  const project = createEmptyProject('Rumah Tipe 45 (1 Lantai)', 1);
+  project.roofStyle = 'hip';
   project.roofColor = '#6b3e2e';
-  project.wallHeight = 3.0;
+  project.wallHeight = 3.1;
 
   const f1 = getFloor(project, 1);
   pushRoom(f1, 'Kamar Tidur 1', 0, 0, 3.5, 3.0, 'wood', '#c49a6c');
@@ -203,7 +203,8 @@ export function createType45Template() {
   pushRoom(f1, 'Dapur', 5.0, 0, 7.5, 3.0, 'tile', '#ded8ce');
   pushRoom(f1, 'Kamar Tidur 2', 0, 3.0, 3.5, 6.0, 'wood', '#c49a6c');
   pushRoom(f1, 'Ruang Tamu & Keluarga', 3.5, 2.0, 7.5, 6.0, 'tile', '#eae3d8');
-  pushRoom(f1, 'Teras', 3.5, 6.0, 7.5, 7.5, 'concrete', '#adb5bd');
+  pushRoom(f1, 'Teras Depan', 3.5, 6.0, 7.5, 7.6, 'concrete', '#adb5bd');
+  pushRoom(f1, 'Taman Depan', 0, 6.0, 3.5, 7.6, 'grass', '#689f4e');
 
   const ext = { thickness: 0.15, color: '#f8f5ef' };
   const inn = { thickness: 0.12, color: '#fbfaf7' };
@@ -218,6 +219,10 @@ export function createType45Template() {
   addWall(f1, 0, 6.0, 3.5, 6.0, ext);
   addWall(f1, 3.5, 6.0, 7.5, 6.0, ext);
 
+  // Tiang teras depan bergaya minimalis
+  addWall(f1, 3.55, 7.4, 3.77, 7.4, { thickness: 0.22, height: 3.1, color: '#334155' });
+  addWall(f1, 7.25, 7.4, 7.47, 7.4, { thickness: 0.22, height: 3.1, color: '#334155' });
+
   addWall(f1, 3.5, 0, 3.5, 2.0, inn);
   addWall(f1, 3.5, 2.0, 3.5, 3.0, inn);
   addWall(f1, 3.5, 3.0, 3.5, 6.0, inn);
@@ -225,35 +230,42 @@ export function createType45Template() {
   addWall(f1, 0, 3.0, 3.5, 3.0, inn);
   addWall(f1, 3.5, 2.0, 5.0, 2.0, inn);
 
-  addOpeningAtWall(f1, 3.5, 6.0, 7.5, 6.0, 'door', 0.35, { width: 0.95, height: 2.1 });
-  addOpeningAtWall(f1, 3.5, 6.0, 7.5, 6.0, 'window', 0.72, { width: 1.4, height: 1.35, sillHeight: 0.85 });
-  addOpeningAtWall(f1, 0, 6.0, 3.5, 6.0, 'window', 0.5, { width: 1.4, height: 1.3, sillHeight: 0.9 });
+  addOpeningAtWall(f1, 3.5, 6.0, 7.5, 6.0, 'double-door', 0.34, { width: 1.45, height: 2.15 });
+  addOpeningAtWall(f1, 3.5, 6.0, 7.5, 6.0, 'window', 0.76, { width: 1.35, height: 1.35, sillHeight: 0.85 });
+  addOpeningAtWall(f1, 0, 6.0, 3.5, 6.0, 'window', 0.5, { width: 1.55, height: 1.35, sillHeight: 0.85 });
   addOpeningAtWall(f1, 0, 0, 3.5, 0, 'window', 0.5, { width: 1.3, height: 1.25, sillHeight: 0.95 });
   addOpeningAtWall(f1, 5.0, 0, 7.5, 0, 'window', 0.5, { width: 1.2, height: 1.15, sillHeight: 1.05 });
   addOpeningAtWall(f1, 3.5, 2.0, 3.5, 3.0, 'door', 0.5, { width: 0.82, height: 2.05 });
   addOpeningAtWall(f1, 3.5, 3.0, 3.5, 6.0, 'door', 0.22, { width: 0.85, height: 2.05 });
   addOpeningAtWall(f1, 3.5, 2.0, 5.0, 2.0, 'door', 0.5, { width: 0.75, height: 2.0 });
 
-  addFurniture(f1, 'bed', 1.4, 1.35, { rotation: 0, width: 1.6, depth: 1.95, color: '#dbeafe' });
-  addFurniture(f1, 'bed', 1.4, 4.65, { rotation: 0, width: 1.6, depth: 1.95, color: '#fce7f3' });
-  addFurniture(f1, 'sofa', 6.4, 4.2, { rotation: -Math.PI / 2, width: 1.9 });
+  addFurniture(f1, 'bed', 1.4, 1.35, { rotation: 0, width: 1.6, depth: 1.95, color: '#60a5fa' });
+  addFurniture(f1, 'wardrobe', 3.1, 1.15, { rotation: -Math.PI / 2, width: 1.3, color: '#8c6239' });
+  addFurniture(f1, 'bed', 1.4, 4.65, { rotation: 0, width: 1.6, depth: 1.95, color: '#f472b6' });
+  addFurniture(f1, 'sofa', 6.4, 4.2, { rotation: -Math.PI / 2, width: 1.9, color: '#475569' });
+  addFurniture(f1, 'tv', 4.15, 4.2, { rotation: Math.PI / 2, width: 1.5 });
+  addFurniture(f1, 'table', 5.4, 4.2, { rotation: Math.PI / 2, width: 1.1, depth: 0.6, height: 0.45, color: '#8b5a2b' });
   addFurniture(f1, 'kitchen', 6.25, 0.5, { width: 2.2 });
   addFurniture(f1, 'toilet', 4.15, 0.6);
   addFurniture(f1, 'sink', 4.65, 1.55, { rotation: Math.PI });
-  addFurniture(f1, 'plant', 3.9, 6.9);
+  addFurniture(f1, 'plant', 3.95, 7.05);
+  addFurniture(f1, 'plant', 1.1, 6.75);
+  addFurniture(f1, 'plant', 2.4, 6.85);
 
   return project;
 }
 
-export function createBlankTemplate() {
-  const project = createEmptyProject('Denah Kosong');
+export function createBlankTemplate(maxFloors = 1) {
+  const label = maxFloors === 2 ? 'Denah Kosong (2 Lantai)' : 'Denah Kosong (1 Lantai)';
+  const project = createEmptyProject(label, maxFloors);
   project.roofStyle = 'hip';
   project.wallHeight = 3.2;
   return project;
 }
 
 export const TEMPLATES = [
-  { id: 'minimalis2', label: 'Rumah Minimalis 2 Lantai', create: createMinimalist2StoryTemplate },
-  { id: 'tipe45', label: 'Rumah Tipe 45 (1 Lantai)', create: createType45Template },
-  { id: 'kosong', label: 'Denah Kosong (Mulai dari Nol)', create: createBlankTemplate },
+  { id: 'tipe45', label: '🏠 Rumah Tipe 45 (1 Lantai)', floors: 1, create: createType45Template },
+  { id: 'kosong1', label: '📐 Denah Kosong (1 Lantai)', floors: 1, create: () => createBlankTemplate(1) },
+  { id: 'minimalis2', label: '🏢 Rumah Minimalis (2 Lantai)', floors: 2, create: createMinimalist2StoryTemplate },
+  { id: 'kosong2', label: '📐 Denah Kosong (2 Lantai)', floors: 2, create: () => createBlankTemplate(2) },
 ];

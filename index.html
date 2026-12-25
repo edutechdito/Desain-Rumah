@@ -57,7 +57,12 @@
       <!-- ==================== VIEW 2D ==================== -->
       <section id="view2d" class="view-pane active">
         <aside class="toolbar-2d" id="toolbar2d" aria-label="Alat gambar 2D">
-          <div class="floor-tabs-2d" title="Pilih lantai yang sedang digambar (maks. 2 lantai)">
+          <div class="floor-count-box" title="Pilih jumlah lantai bangunan">
+            <button class="fc-btn active" data-max-floors="1">1 Lt</button>
+            <button class="fc-btn" data-max-floors="2">2 Lt</button>
+          </div>
+
+          <div class="floor-tabs-2d hidden" id="floorTabs2d" title="Pilih lantai yang sedang digambar">
             <button class="floor-tab active" data-edit-floor="1">Lt 1</button>
             <button class="floor-tab" data-edit-floor="2">Lt 2</button>
           </div>
@@ -85,7 +90,7 @@
           <button class="tool-btn" data-tool="window" title="Pasang jendela di dinding">
             <span class="t-ico">⊞</span><span class="t-lbl">Jendela</span>
           </button>
-          <button class="tool-btn" data-tool="stair" title="Letakkan tangga penghubung Lt 1 → Lt 2">
+          <button class="tool-btn" data-tool="stair" id="stairToolBtn" title="Letakkan tangga penghubung Lt 1 → Lt 2">
             <span class="t-ico">🪜</span><span class="t-lbl">Tangga</span>
           </button>
           <button class="tool-btn" data-tool="furniture" title="Tambah furnitur">
@@ -111,6 +116,10 @@
           <div class="chip-top-left" id="hint2d">
             Mode Pilih — ketuk objek untuk ubah properti, seret titik sudut untuk ubah dinding
           </div>
+
+          <button class="copy-f1-btn hidden" id="copyF1Btn" title="Salin garis dinding Lantai 1 ke Lantai 2">
+            📋 Salin Dinding dari Lt 1
+          </button>
 
           <div class="stats-badge" id="statsBadge">
             Luas: 0 m² • 2 Lantai
@@ -144,7 +153,7 @@
           </div>
 
           <div class="bar-3d">
-            <div class="seg-group" aria-label="Filter lantai">
+            <div class="seg-group" id="floorFilter3d" aria-label="Filter lantai">
               <button class="pill-btn active" data-show-floor="all">Semua</button>
               <button class="pill-btn" data-show-floor="1">Lt 1</button>
               <button class="pill-btn" data-show-floor="2">Lt 2</button>
@@ -226,6 +235,14 @@
           </div>
 
           <div class="field-group">
+            <label>Jumlah Lantai Bangunan</label>
+            <div class="btn-row">
+              <button type="button" class="btn-secondary floor-count-modal-btn" data-modal-floors="1">🏠 1 Lantai</button>
+              <button type="button" class="btn-secondary floor-count-modal-btn" data-modal-floors="2">🏢 2 Lantai</button>
+            </div>
+          </div>
+
+          <div class="field-group">
             <label>Pilih Template Siap Pakai</label>
             <div class="template-grid" id="templateList"></div>
           </div>
@@ -257,6 +274,41 @@
           <p class="modal-note">
             Proyek tersimpan otomatis di perangkat ini (localStorage). Gunakan <strong>Unduh JSON</strong> untuk backup atau simpan ke repositori GitHub Anda.
           </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL PILIH JUMLAH LANTAI SAAT PERTAMA BUKA -->
+    <div class="modal-backdrop hidden" id="welcomeModal">
+      <div class="modal-card welcome-card">
+        <div class="modal-head">
+          <h2>Mulai Desain Rumah</h2>
+          <button class="icon-btn sm" id="closeWelcomeBtn" aria-label="Tutup">✕</button>
+        </div>
+        <div class="modal-body">
+          <p class="welcome-desc">Pilih ingin mendesain rumah <strong>1 lantai</strong> atau <strong>2 lantai</strong> terlebih dahulu (bisa diubah kapan saja):</p>
+          <div class="welcome-grid">
+            <button class="welcome-choice" data-pick-template="tipe45">
+              <span class="wc-icon">🏠</span>
+              <strong>1 Lantai — Tipe 45</strong>
+              <span>Contoh siap pakai &amp; bisa diedit</span>
+            </button>
+            <button class="welcome-choice" data-pick-template="kosong1">
+              <span class="wc-icon">📐</span>
+              <strong>1 Lantai — Kosong</strong>
+              <span>Gambar denah dari nol</span>
+            </button>
+            <button class="welcome-choice" data-pick-template="minimalis2">
+              <span class="wc-icon">🏢</span>
+              <strong>2 Lantai — Minimalis</strong>
+              <span>Lengkap tangga &amp; balkon</span>
+            </button>
+            <button class="welcome-choice" data-pick-template="kosong2">
+              <span class="wc-icon">🧱</span>
+              <strong>2 Lantai — Kosong</strong>
+              <span>Gambar Lt 1 &amp; Lt 2 dari nol</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

@@ -8,18 +8,55 @@ export const SLAB_THICKNESS = 0.15;
 export const FLOOR_HEIGHT = DEFAULT_WALL_HEIGHT + SLAB_THICKNESS; // 3.35 m
 export const DEFAULT_WALL_THICKNESS = 0.15;
 
+export const FURNITURE_CATEGORIES = [
+  { id: 'all', label: 'Semua' },
+  { id: 'tamu', label: 'Tamu' },
+  { id: 'kamar', label: 'Kamar' },
+  { id: 'dapur', label: 'Dapur' },
+  { id: 'km', label: 'KM' },
+  { id: 'luar', label: 'Luar' },
+];
+
 export const FURNITURE_CATALOG = [
-  { kind: 'sofa', label: 'Sofa 3 Dudukan', width: 2.2, depth: 0.9, height: 0.85, color: '#475569' },
-  { kind: 'bed', label: 'Kasur Queen', width: 1.8, depth: 2.05, height: 0.6, color: '#e2e8f0' },
-  { kind: 'table', label: 'Meja Makan', width: 1.6, depth: 0.9, height: 0.76, color: '#8b5a2b' },
-  { kind: 'chair', label: 'Kursi', width: 0.5, depth: 0.5, height: 0.88, color: '#6b4423' },
-  { kind: 'kitchen', label: 'Meja Dapur', width: 2.4, depth: 0.65, height: 0.9, color: '#334155' },
-  { kind: 'wardrobe', label: 'Lemari', width: 1.6, depth: 0.6, height: 2.1, color: '#9a6b3e' },
-  { kind: 'tv', label: 'Meja TV', width: 1.8, depth: 0.42, height: 1.35, color: '#1e293b' },
-  { kind: 'toilet', label: 'Kloset', width: 0.44, depth: 0.68, height: 0.78, color: '#f8fafc' },
-  { kind: 'sink', label: 'Wastafel', width: 0.65, depth: 0.48, height: 0.85, color: '#f1f5f9' },
-  { kind: 'plant', label: 'Tanaman Pot', width: 0.55, depth: 0.55, height: 1.25, color: '#2f855a' },
-  { kind: 'car', label: 'Mobil (Carport)', width: 1.85, depth: 4.1, height: 1.48, color: '#2563eb' },
+  // Ruang Tamu & Keluarga
+  { kind: 'sofa', category: 'tamu', label: 'Sofa 3 Dudukan', width: 2.2, depth: 0.9, height: 0.85, color: '#475569' },
+  { kind: 'armchair', category: 'tamu', label: 'Kursi Armchair', width: 0.85, depth: 0.82, height: 0.82, color: '#0f766e' },
+  { kind: 'coffee-table', category: 'tamu', label: 'Meja Tamu', width: 1.15, depth: 0.65, height: 0.42, color: '#8b5a2b' },
+  { kind: 'tv', category: 'tamu', label: 'Meja TV', width: 1.8, depth: 0.42, height: 1.35, color: '#1e293b' },
+  { kind: 'bookshelf', category: 'tamu', label: 'Rak Buku', width: 1.2, depth: 0.35, height: 1.85, color: '#785032' },
+  { kind: 'rug', category: 'tamu', label: 'Karpet', width: 2.4, depth: 1.7, height: 0.03, color: '#94a3b8' },
+  { kind: 'floor-lamp', category: 'tamu', label: 'Lampu Berdiri', width: 0.42, depth: 0.42, height: 1.6, color: '#fbbf24' },
+  { kind: 'ac', category: 'tamu', label: 'AC Split', width: 0.92, depth: 0.24, height: 0.3, color: '#f8fafc' },
+
+  // Kamar Tidur & Kerja
+  { kind: 'bed', category: 'kamar', label: 'Kasur Queen', width: 1.8, depth: 2.05, height: 0.6, color: '#60a5fa' },
+  { kind: 'single-bed', category: 'kamar', label: 'Kasur Single', width: 1.05, depth: 2.0, height: 0.58, color: '#34d399' },
+  { kind: 'wardrobe', category: 'kamar', label: 'Lemari Pakaian', width: 1.6, depth: 0.6, height: 2.1, color: '#9a6b3e' },
+  { kind: 'nightstand', category: 'kamar', label: 'Nakas', width: 0.48, depth: 0.42, height: 0.52, color: '#8c6239' },
+  { kind: 'desk', category: 'kamar', label: 'Meja Kerja', width: 1.3, depth: 0.62, height: 0.76, color: '#6b4423' },
+  { kind: 'dressing-table', category: 'kamar', label: 'Meja Rias', width: 1.0, depth: 0.48, height: 1.45, color: '#d6c7b2' },
+
+  // Dapur, Makan & Cuci
+  { kind: 'kitchen', category: 'dapur', label: 'Meja Dapur', width: 2.4, depth: 0.65, height: 0.9, color: '#334155' },
+  { kind: 'island', category: 'dapur', label: 'Kitchen Island', width: 1.8, depth: 0.85, height: 0.92, color: '#475569' },
+  { kind: 'fridge', category: 'dapur', label: 'Kulkas 2 Pintu', width: 0.82, depth: 0.72, height: 1.82, color: '#cbd5e1' },
+  { kind: 'stove', category: 'dapur', label: 'Kompor & Oven', width: 0.68, depth: 0.64, height: 0.9, color: '#1e293b' },
+  { kind: 'table', category: 'dapur', label: 'Meja Makan', width: 1.6, depth: 0.9, height: 0.76, color: '#8b5a2b' },
+  { kind: 'chair', category: 'dapur', label: 'Kursi', width: 0.5, depth: 0.5, height: 0.88, color: '#6b4423' },
+  { kind: 'washing-machine', category: 'dapur', label: 'Mesin Cuci', width: 0.62, depth: 0.62, height: 0.86, color: '#e2e8f0' },
+
+  // Kamar Mandi
+  { kind: 'toilet', category: 'km', label: 'Kloset', width: 0.44, depth: 0.68, height: 0.78, color: '#f8fafc' },
+  { kind: 'sink', category: 'km', label: 'Wastafel', width: 0.65, depth: 0.48, height: 0.85, color: '#f1f5f9' },
+  { kind: 'shower', category: 'km', label: 'Shower Kaca', width: 1.0, depth: 1.0, height: 2.1, color: '#bae6fd' },
+  { kind: 'bathtub', category: 'km', label: 'Bathtub', width: 0.82, depth: 1.65, height: 0.58, color: '#f8fafc' },
+
+  // Eksterior & Garasi
+  { kind: 'plant', category: 'luar', label: 'Tanaman Pot', width: 0.55, depth: 0.55, height: 1.25, color: '#2f855a' },
+  { kind: 'bench', category: 'luar', label: 'Bangku Taman', width: 1.5, depth: 0.52, height: 0.8, color: '#8c5a32' },
+  { kind: 'motorcycle', category: 'luar', label: 'Sepeda Motor', width: 0.72, depth: 1.9, height: 1.1, color: '#dc2626' },
+  { kind: 'car', category: 'luar', label: 'Mobil (Carport)', width: 1.85, depth: 4.1, height: 1.48, color: '#2563eb' },
+  { kind: 'water-tank', category: 'luar', label: 'Toren Air', width: 1.05, depth: 1.05, height: 1.45, color: '#0284c7' },
 ];
 
 export const ROOM_MATERIALS = [
@@ -47,10 +84,11 @@ export function createEmptyFloor() {
   };
 }
 
-export function createEmptyProject(name = 'Rumah Baru') {
+export function createEmptyProject(name = 'Rumah Baru', maxFloors = 1) {
   return {
     version: 1,
     name,
+    maxFloors: maxFloors === 2 ? 2 : 1,
     wallHeight: DEFAULT_WALL_HEIGHT,
     slabThickness: SLAB_THICKNESS,
     roofStyle: 'hip', // 'hip' | 'gable' | 'flat' | 'none'
@@ -365,8 +403,9 @@ export function getBuildingStats(project) {
   let wallCount = 0;
   let doorCount = 0;
   let windowCount = 0;
+  const maxF = project.maxFloors === 2 ? 2 : 1;
   let hasFloor2 = false;
-  for (const fNum of [1, 2]) {
+  for (const fNum of maxF === 2 ? [1, 2] : [1]) {
     const fl = getFloor(project, fNum);
     if (fNum === 2 && (fl.walls.length > 0 || fl.rooms.length > 0)) hasFloor2 = true;
     for (const r of fl.rooms) totalArea += computePolygonArea(r.points);
@@ -376,12 +415,40 @@ export function getBuildingStats(project) {
       else doorCount += 1;
     }
   }
-  return { totalArea, wallCount, doorCount, windowCount, floorCount: hasFloor2 ? 2 : 1 };
+  return { totalArea, wallCount, doorCount, windowCount, floorCount: hasFloor2 ? 2 : 1, maxFloors: maxF };
 }
 
 export function hasFloor2Content(project) {
+  if (project.maxFloors !== 2) return false;
   const f2 = getFloor(project, 2);
   return f2.walls.length > 0 || f2.rooms.length > 0;
+}
+
+export function copyFloor1OutlineToFloor2(project) {
+  const f1 = getFloor(project, 1);
+  const f2 = getFloor(project, 2);
+  // Salin node & dinding tinggi (bukan kolom pendek/pagar) sebagai dasar lantai 2
+  const nodeMap = new Map();
+  for (const n of f1.nodes) {
+    const copy = { id: genId('n2'), x: n.x, y: n.y };
+    f2.nodes.push(copy);
+    nodeMap.set(n.id, copy.id);
+  }
+  for (const w of f1.walls) {
+    if ((w.height || DEFAULT_WALL_HEIGHT) < 1.5) continue;
+    const na = nodeMap.get(w.a);
+    const nb = nodeMap.get(w.b);
+    if (!na || !nb) continue;
+    f2.walls.push({
+      id: genId('w2'),
+      a: na,
+      b: nb,
+      thickness: w.thickness,
+      height: w.height,
+      color: w.color,
+    });
+  }
+  pruneOrphanNodes(f2);
 }
 
 // Menghasilkan daftar segmen padat (solid) untuk collision mode berjalan
@@ -470,7 +537,6 @@ export function validateProject(data) {
   project.roofStyle = ['hip', 'gable', 'flat', 'none'].includes(data.roofStyle) ? data.roofStyle : 'hip';
   project.roofColor = typeof data.roofColor === 'string' ? data.roofColor : '#5c3a2e';
   project.lightingMode = ['day', 'evening', 'night'].includes(data.lightingMode) ? data.lightingMode : 'day';
-  project.activeFloor = data.activeFloor === 2 ? 2 : 1;
 
   for (const fNum of [1, 2]) {
     const src = data.floors[fNum];
@@ -484,5 +550,8 @@ export function validateProject(data) {
       furniture: Array.isArray(src.furniture) ? src.furniture : [],
     };
   }
+  const hasF2Data = project.floors[2].walls.length > 0 || project.floors[2].rooms.length > 0;
+  project.maxFloors = data.maxFloors === 2 || (data.maxFloors == null && hasF2Data) ? 2 : 1;
+  project.activeFloor = project.maxFloors === 2 && data.activeFloor === 2 ? 2 : 1;
   return project;
 }
