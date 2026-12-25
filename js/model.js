@@ -1,6 +1,17 @@
-// Model data tunggal (Single Source of Truth) untuk DenahKita 3D
+// Model data tunggal (Single Source of Truth) untuk Rumah Design Studio Edutechdito
 // Satuan: 1 unit = 1 meter.
 // Sistem koordinat: 2D (x, y) -> 3D (x, z), tinggi 3D = y_3d (ke atas).
+
+export const ROOM_PRESETS = [
+  { id: 'tamu', label: 'R. Tamu', icon: '🛋', width: 4.5, depth: 4.0, floorMaterial: 'tile', floorColor: '#eae3d8', isTerrace: false },
+  { id: 'tidur', label: 'K. Tidur', icon: '🛏', width: 3.5, depth: 3.5, floorMaterial: 'wood', floorColor: '#c49a6c', isTerrace: false },
+  { id: 'dapur', label: 'Dapur', icon: '🍳', width: 3.5, depth: 3.0, floorMaterial: 'tile', floorColor: '#ded8ce', isTerrace: false },
+  { id: 'km', label: 'K. Mandi', icon: '🚿', width: 2.0, depth: 2.0, floorMaterial: 'bathroom', floorColor: '#cbd5e1', isTerrace: false },
+  { id: 'teras', label: 'Teras', icon: '🟫', width: 4.0, depth: 2.0, floorMaterial: 'concrete', floorColor: '#b0b8c1', isTerrace: true },
+  { id: 'balkon', label: 'Balkon', icon: '🌇', width: 4.0, depth: 2.0, floorMaterial: 'concrete', floorColor: '#aeb6bf', isTerrace: true },
+  { id: 'kerja', label: 'R. Kerja', icon: '💼', width: 3.0, depth: 3.0, floorMaterial: 'wood', floorColor: '#c79f72', isTerrace: false },
+  { id: 'carport', label: 'Carport', icon: '🚗', width: 3.5, depth: 5.0, floorMaterial: 'concrete', floorColor: '#94a3b8', isTerrace: true },
+];
 
 export const MAX_FLOORS = 2;
 export const DEFAULT_WALL_HEIGHT = 3.2;
@@ -598,18 +609,7 @@ export function getDetailedAreaSummary(project) {
   };
 }
 
-export const QUICK_ROOM_PRESETS = [
-  { id: 'tamu', label: 'Ruang Tamu', icon: '🛋️', width: 4.0, depth: 3.5, material: 'tile', color: '#eae3d8', isTerrace: false },
-  { id: 'kamar', label: 'Kamar Tidur', icon: '🛏️', width: 3.5, depth: 3.2, material: 'wood', color: '#c49a6c', isTerrace: false },
-  { id: 'dapur', label: 'Dapur', icon: '🍳', width: 3.0, depth: 2.8, material: 'tile', color: '#ded8ce', isTerrace: false },
-  { id: 'km', label: 'Kamar Mandi', icon: '🚿', width: 1.8, depth: 2.0, material: 'bathroom', color: '#cbd5e1', isTerrace: false },
-  { id: 'teras', label: 'Teras', icon: '🌿', width: 4.0, depth: 2.0, material: 'concrete', color: '#b0b8c1', isTerrace: true },
-  { id: 'balkon', label: 'Balkon', icon: '🌇', width: 3.5, depth: 1.8, material: 'concrete', color: '#aeb6bf', isTerrace: true },
-  { id: 'kerja', label: 'Ruang Kerja', icon: '💼', width: 3.0, depth: 2.6, material: 'wood', color: '#c79f72', isTerrace: false },
-  { id: 'carport', label: 'Carport', icon: '🚗', width: 3.4, depth: 4.8, material: 'concrete', color: '#94a3b8', isTerrace: true },
-];
-
-export function resizeRoomByDelta(floor, roomId, dw = 0, dd = 0) {
+export function resizeRoom(floor, roomId, dw, dd) {
   const room = floor.rooms.find((r) => r.id === roomId);
   if (!room || !room.points || room.points.length < 3) return false;
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -617,71 +617,47 @@ export function resizeRoomByDelta(floor, roomId, dw = 0, dd = 0) {
     minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
     minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
   }
-  const curW = maxX - minX;
-  const curD = maxY - minY;
-  const newW = Math.max(1.0, Math.min(24, curW + dw));
-  const newD = Math.max(1.0, Math.min(24, curD + dd));
-  if (Math.abs(newW - curW) < 0.01 && Math.abs(newD - curD) < 0.01) return false;
+  const curW = Math.max(0.5, maxX - minX);
+  const curD = Math.max(0.5, maxY - minY);
+  const newW = Math.max(1.0, Math.min(25, roundCoord(curW + dw)));
+  const newD = Math.max(1.0, Math.min(25, roundCoord(curD + dd)));
+  const sx = newW / curW;
+  const sy = newD / curD;
 
-  const newMaxX = roundCoord(minX + newW);
-  const newMaxY = roundCoord(minY + newD);
-  const tol = 0.08;
-
-  // Geser dinding-dinding yang menempel di tepi kanan/bawah ruangan ini
-  const touchedNodes = new Set();
-  for (const n of floor.nodes) {
-    const onX = n.x >= minX - tol && n.x <= maxX + tol;
-    const onY = n.y >= minY - tol && n.y <= maxY + tol;
-    if (onX && onY) {
-      if (Math.abs(n.x - maxX) <= tol && Math.abs(newW - curW) > 0.01) {
-        n.x = newMaxX;
-        touchedNodes.add(n.id);
-      }
-      if (Math.abs(n.y - maxY) <= tol && Math.abs(newD - curD) > 0.01) {
-        n.y = newMaxY;
-        touchedNodes.add(n.id);
-      }
-    }
-  }
-
+  // Juga sesuaikan node dinding yang tepat berada di batas ruangan (jika hanya milik ruangan ini)
+  const eps = 0.04;
   for (const p of room.points) {
-    if (Math.abs(p.x - maxX) <= tol) p.x = newMaxX;
-    if (Math.abs(p.y - maxY) <= tol) p.y = newMaxY;
+    p.x = roundCoord(minX + (p.x - minX) * sx);
+    p.y = roundCoord(minY + (p.y - minY) * sy);
+  }
+  for (const n of floor.nodes) {
+    if (n.x >= minX - eps && n.x <= maxX + eps && n.y >= minY - eps && n.y <= maxY + eps) {
+      if (Math.abs(n.x - maxX) < eps) n.x = roundCoord(minX + newW);
+      if (Math.abs(n.y - maxY) < eps) n.y = roundCoord(minY + newD);
+    }
   }
   return true;
 }
 
-export function duplicateSelectedItem(floor, selected) {
-  if (!selected) return null;
-  if (selected.kind === 'furniture') {
-    const src = floor.furniture.find((f) => f.id === selected.id);
-    if (!src) return null;
-    const copy = {
-      ...src,
-      id: genId('f'),
-      x: roundCoord(src.x + 0.6),
-      y: roundCoord(src.y + 0.6),
-    };
-    floor.furniture.push(copy);
-    return { kind: 'furniture', id: copy.id };
+export function addRoomFromPreset(project, preset) {
+  const floor = getFloor(project);
+  const b = getFloorBoundsByNum(project, project.activeFloor);
+  const startX = b ? roundCoord(b.maxX + 0.5) : 0;
+  const startY = b ? roundCoord(b.minY) : 0;
+  if (preset.isTerrace) {
+    return addFloorSlab(floor, startX, startY, startX + preset.width, startY + preset.depth, {
+      name: preset.label,
+      floorMaterial: preset.floorMaterial,
+      floorColor: preset.floorColor,
+      isFloor2: project.activeFloor === 2,
+    });
   }
-  if (selected.kind === 'room') {
-    const src = floor.rooms.find((r) => r.id === selected.id);
-    if (!src) return null;
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const p of src.points) {
-      minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
-      minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
-    }
-    const w = maxX - minX;
-    const d = maxY - minY;
-    const opts = { name: `${src.name} (Salinan)`, floorMaterial: src.floorMaterial, floorColor: src.floorColor };
-    const created = src.isTerrace || src.noCeiling
-      ? addFloorSlab(floor, maxX + 0.3, minY, maxX + 0.3 + w, minY + d, opts)
-      : addRoomBox(floor, maxX + 0.2, minY, maxX + 0.2 + w, minY + d, opts);
-    return created ? { kind: 'room', id: created.id } : null;
-  }
-  return null;
+  return addRoomBox(floor, startX, startY, startX + preset.width, startY + preset.depth, {
+    name: preset.label,
+    floorMaterial: preset.floorMaterial,
+    floorColor: preset.floorColor,
+    height: project.activeFloor === 2 ? project.floor2Height || 3.0 : project.wallHeight || DEFAULT_WALL_HEIGHT,
+  });
 }
 
 export function hasFloor2Content(project) {

@@ -29,7 +29,7 @@ $Listener.Prefixes.Add($Prefix)
 
 try {
     $Listener.Start()
-    Write-Host "DenahKita 3D berjalan di $Prefix" -ForegroundColor Cyan
+    Write-Host "Rumah Design Studio Edutechdito berjalan di $Prefix" -ForegroundColor Cyan
     Write-Host "Tekan Ctrl+C untuk menghentikan server." -ForegroundColor Gray
     Start-Process $Prefix
 

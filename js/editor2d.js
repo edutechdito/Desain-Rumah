@@ -463,13 +463,15 @@ export class Editor2D {
       if (hitFurn) {
         this.selected = { kind: 'furniture', id: hitFurn.id };
         this.callbacks.onSelect?.(this.selected);
-        this.dragState = {
-          kind: 'furniture',
-          id: hitFurn.id,
-          offX: hitFurn.x - world.x,
-          offY: hitFurn.y - world.y,
-          pushedUndo: false,
-        };
+        if (!hitFurn.locked) {
+          this.dragState = {
+            kind: 'furniture',
+            id: hitFurn.id,
+            offX: hitFurn.x - world.x,
+            offY: hitFurn.y - world.y,
+            pushedUndo: false,
+          };
+        }
         this.markDirty();
         return;
       }
@@ -758,7 +760,7 @@ export class Editor2D {
     const w = this.canvas.clientWidth || 800;
     const h = this.canvas.clientHeight || 600;
 
-    // Background blueprint studio terang bersih (gaya FloorCraft)
+    // Background grid studio bersih seperti referensi FloorCraft
     ctx.fillStyle = '#f8fafc';
     ctx.fillRect(0, 0, w, h);
 
@@ -1018,7 +1020,7 @@ export class Editor2D {
     ctx.rotate(angle);
 
     // Kosongkan potongan dinding
-    ctx.fillStyle = '#f1f5f9';
+    ctx.fillStyle = '#f8fafc';
     ctx.fillRect(-wPx / 2, -tPx / 2, wPx, tPx);
 
     if (op.type === 'window') {

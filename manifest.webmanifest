@@ -1,6 +1,6 @@
 {
-  "name": "DenahKita 3D — Desain Rumah 2D, 3D & Berjalan",
-  "short_name": "DenahKita 3D",
+  "name": "Rumah Design Studio Edutechdito",
+  "short_name": "Edutechdito",
   "description": "Aplikasi web desain rumah 2D, 3D, dan mode berjalan (walkthrough) maksimal 2 lantai untuk laptop dan HP Android.",
   "start_url": "./",
   "display": "standalone",

@@ -28,6 +28,7 @@ export class Viewer3D {
     this.textures = {};
     this.doorAnimList = []; // { opening, floorNum, pivot, pivot2, type, worldX, worldZ, width, angle, targetAngle }
     this.fanRotors = [];
+    this.studioMode = false;
     this.raycaster = new THREE.Raycaster();
     this.pointerDownPos = null;
 
@@ -171,13 +172,27 @@ export class Viewer3D {
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.06;
     ground.receiveShadow = true;
+    this.parkGround = ground;
     this.scene.add(ground);
 
+    // Lantai Grid Studio terang bersih seperti Infurnia
+    const studioGround = new THREE.Mesh(
+      new THREE.PlaneGeometry(160, 160),
+      new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.94 })
+    );
+    studioGround.rotation.x = -Math.PI / 2;
+    studioGround.position.y = -0.06;
+    studioGround.receiveShadow = true;
+    studioGround.visible = false;
+    this.studioGround = studioGround;
+    this.scene.add(studioGround);
+
     // Grid halus halaman untuk orientasi skala (diletakkan di atas rumput tanpa Z-fighting)
-    const grid = new THREE.GridHelper(60, 60, '#e2e8f0', '#cbd5e1');
+    const grid = new THREE.GridHelper(60, 60, '#94a3b8', '#cbd5e1');
     grid.position.y = -0.052;
-    grid.material.opacity = 0.1;
+    grid.material.opacity = 0.22;
     grid.material.transparent = true;
+    this.groundGrid = grid;
     this.scene.add(grid);
   }
 
@@ -416,7 +431,10 @@ export class Viewer3D {
 
   applyLighting(mode) {
     this.updateSkyDome(mode);
-    if (mode === 'evening') {
+    if (this.studioMode) {
+      this.scene.background = new THREE.Color('#eef2f6');
+      this.scene.fog = new THREE.Fog('#eef2f6', 48, 130);
+    } else if (mode === 'evening') {
       this.scene.background = new THREE.Color('#ea580c');
       this.scene.fog = new THREE.Fog('#fdba74', 36, 108);
       this.hemiLight.color.set('#fed7aa');
@@ -428,7 +446,7 @@ export class Viewer3D {
       this.fillLight.intensity = 0.35;
       this.ambientLight.intensity = 0.22;
       this.renderer.toneMappingExposure = 1.02;
-    } else if (mode === 'night') {
+    } else if (!this.studioMode && mode === 'night') {
       this.scene.background = new THREE.Color('#0f172a');
       this.scene.fog = new THREE.Fog('#0f172a', 30, 95);
       this.hemiLight.color.set('#334155');
@@ -440,7 +458,7 @@ export class Viewer3D {
       this.fillLight.intensity = 0.2;
       this.ambientLight.intensity = 0.16;
       this.renderer.toneMappingExposure = 1.12;
-    } else {
+    } else if (!this.studioMode) {
       this.scene.background = new THREE.Color('#bae6fd');
       this.scene.fog = new THREE.Fog('#e0f2fe', 42, 125);
       this.hemiLight.color.set('#e0f2fe');
@@ -463,33 +481,56 @@ export class Viewer3D {
     }
   }
 
-  resetCamera() {
-    this.setCameraPreset('iso');
+  setStudioMode(enabled) {
+    this.studioMode = Boolean(enabled);
+    if (this.parkGround) this.parkGround.visible = !this.studioMode;
+    if (this.studioGround) this.studioGround.visible = this.studioMode;
+    if (this.envGroup) this.envGroup.visible = !this.studioMode;
+    if (this.skyDome) this.skyDome.visible = !this.studioMode;
+    if (this.groundGrid) this.groundGrid.material.opacity = this.studioMode ? 0.55 : 0.14;
+    if (this.studioMode) {
+      this.scene.background = new THREE.Color('#eef2f6');
+      this.scene.fog = new THREE.Fog('#eef2f6', 48, 130);
+    } else {
+      this.applyLighting(this.project?.lightingMode || 'day');
+    }
   }
 
-  setCameraPreset(preset = 'iso') {
+  setCameraPreset(preset) {
     if (!this.project) return;
     const b = getFloorBounds(this.project);
     const has2 = hasFloor2Content(this.project);
-    const targetY = has2 ? 2.6 : 1.4;
-    const span = Math.max(10, Math.max(b.width, b.depth));
+    const targetY = has2 ? 2.4 : 1.3;
+    const dist = Math.max(13, Math.max(b.width, b.depth) * 1.45);
     this.controls.target.set(b.cx, targetY, b.cy);
 
     if (preset === 'top') {
-      // Tampak atas (gaya Infurnia TOP view)
-      this.controls.target.set(b.cx, has2 ? 1.5 : 0.4, b.cy);
-      this.camera.position.set(b.cx, targetY + span * 1.65, b.cy + 0.08);
+      this.camera.position.set(b.cx, targetY + dist * 1.45, b.cy + 0.01);
     } else if (preset === 'front') {
-      this.camera.position.set(b.cx, targetY + span * 0.18, b.cy + span * 1.42);
-    } else if (preset === 'side') {
-      this.camera.position.set(b.cx + span * 1.42, targetY + span * 0.22, b.cy);
+      this.camera.position.set(b.cx, targetY + 1.8, b.cy + dist * 1.05);
     } else if (preset === 'back') {
-      this.camera.position.set(b.cx, targetY + span * 0.24, b.cy - span * 1.42);
+      this.camera.position.set(b.cx, targetY + 1.8, b.cy - dist * 1.05);
+    } else if (preset === 'left') {
+      this.camera.position.set(b.cx - dist * 1.05, targetY + 2.0, b.cy);
+    } else if (preset === 'right') {
+      this.camera.position.set(b.cx + dist * 1.05, targetY + 2.0, b.cy);
+    } else if (preset === 'iso') {
+      this.camera.position.set(b.cx + dist * 0.72, targetY + dist * 0.68, b.cy + dist * 0.72);
     } else {
-      // Isometric cutaway angle (mirip Infurnia 3D default!)
-      const dist = Math.max(14, span * 1.45);
-      this.camera.position.set(b.cx + dist * 0.62, targetY + dist * 0.64, b.cy + dist * 0.82);
+      this.resetCamera();
+      return;
     }
+    this.controls.update();
+  }
+
+  resetCamera() {
+    if (!this.project) return;
+    const b = getFloorBounds(this.project);
+    const has2 = hasFloor2Content(this.project);
+    const targetY = has2 ? 2.6 : 1.5;
+    const dist = Math.max(14, Math.max(b.width, b.depth) * 1.45);
+    this.controls.target.set(b.cx, targetY, b.cy);
+    this.camera.position.set(b.cx + dist * 0.58, targetY + dist * 0.55, b.cy + dist * 0.85);
     this.controls.update();
   }
 
@@ -754,6 +795,43 @@ export class Viewer3D {
     const T = wall.thickness || DEFAULT_WALL_THICKNESS;
     const angle = Math.atan2(dz, dx);
 
+    // Helper: buat daun pintu berpanel + gagang lever modern di kedua sisi
+    const buildDoorLeafMesh = (leafW, leafH, leafThick, doorMat, handleMat, handleXSign, opId) => {
+      const leafGrp = new THREE.Group();
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(leafW, leafH, leafThick), doorMat);
+      slab.castShadow = true;
+      slab.receiveShadow = true;
+      slab.userData = { openingId: opId, floorNum };
+      leafGrp.add(slab);
+
+      // Bingkai panel dalam (tampilan pintu arsitektural, bukan papan polos)
+      const panelMat = new THREE.MeshStandardMaterial({ color: '#754825', roughness: 0.65 });
+      if (leafW > 0.38 && leafH > 1.2) {
+        const pW = leafW * 0.66;
+        for (const [py, pH] of [[leafH * 0.26, leafH * 0.34], [leafH * 0.72, leafH * 0.34]]) {
+          for (const sz of [-1, 1]) {
+            const p = new THREE.Mesh(new THREE.BoxGeometry(pW, pH, 0.01), panelMat);
+            p.position.set(0, py - leafH / 2, sz * (leafThick / 2 + 0.002));
+            p.userData = { openingId: opId, floorNum };
+            leafGrp.add(p);
+          }
+        }
+      }
+      // Gagang lever + roset kedua sisi
+      const hx = handleXSign * (leafW / 2 - 0.085);
+      const hy = 0.98 - leafH / 2;
+      for (const sz of [-1, 1]) {
+        const rose = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.012, 10), handleMat);
+        rose.rotation.x = Math.PI / 2;
+        rose.position.set(hx, hy, sz * (leafThick / 2 + 0.006));
+        leafGrp.add(rose);
+        const lever = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.018, 0.018), handleMat);
+        lever.position.set(hx - handleXSign * 0.045, hy, sz * (leafThick / 2 + 0.032));
+        leafGrp.add(lever);
+      }
+      return leafGrp;
+    };
+
     // 1. Kumpulkan bukaan milik dinding ini (untuk potong lubang + render kusen/daun pintu)
     const validOpenings = [];
     for (const op of openings) {
@@ -943,29 +1021,25 @@ export class Viewer3D {
         const worldCenterZ = ep.a.y + (dz * cx) / len;
 
         if (op.type === 'double-door') {
-          const leafW = innerW / 2 - 0.008;
+          const leafW = innerW / 2 - 0.006;
+          const leafT = 0.044;
+          const swing = op.swing || 1;
+          // Engsel dipasang tepat di PERMUKAAN dinding (z = swing * (T/2 + 0.004)) agar bebas clipping!
+          const hingeZ = swing * (T / 2 + 0.004);
+          const insetZ = -swing * (leafT / 2 + 0.004);
+
           const pLeft = new THREE.Group();
-          pLeft.position.set(u0 + frameThick, v0, 0);
-          const leaf1 = new THREE.Mesh(new THREE.BoxGeometry(leafW, innerH, 0.045), doorMat);
-          leaf1.position.set(leafW / 2, innerH / 2, 0);
-          leaf1.castShadow = true;
-          leaf1.userData = { openingId: op.id, floorNum };
+          pLeft.position.set(u0 + frameThick, v0, hingeZ);
+          const leaf1 = buildDoorLeafMesh(leafW, innerH, leafT, doorMat, handleMat, 1, op.id);
+          leaf1.position.set(leafW / 2, innerH / 2, insetZ);
           pLeft.add(leaf1);
-          const h1 = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), handleMat);
-          h1.position.set(leafW - 0.08, 1.0, 0.045);
-          pLeft.add(h1);
           group.add(pLeft);
 
           const pRight = new THREE.Group();
-          pRight.position.set(u1 - frameThick, v0, 0);
-          const leaf2 = new THREE.Mesh(new THREE.BoxGeometry(leafW, innerH, 0.045), doorMat);
-          leaf2.position.set(-leafW / 2, innerH / 2, 0);
-          leaf2.castShadow = true;
-          leaf2.userData = { openingId: op.id, floorNum };
+          pRight.position.set(u1 - frameThick, v0, hingeZ);
+          const leaf2 = buildDoorLeafMesh(leafW, innerH, leafT, doorMat, handleMat, -1, op.id);
+          leaf2.position.set(-leafW / 2, innerH / 2, insetZ);
           pRight.add(leaf2);
-          const h2 = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), handleMat);
-          h2.position.set(-(leafW - 0.08), 1.0, 0.045);
-          pRight.add(h2);
           group.add(pRight);
 
           this.doorAnimList.push({
@@ -976,7 +1050,7 @@ export class Viewer3D {
             pivot2: pRight,
             worldX: worldCenterX,
             worldZ: worldCenterZ,
-            swing: op.swing || 1,
+            swing,
             flip: op.flip || 1,
             progress: op.open ? 1 : 0,
           });
@@ -1015,17 +1089,14 @@ export class Viewer3D {
             progress: op.open ? 1 : 0,
           });
         } else if (op.openMode === 'up') {
-          // Pintu terbuka ke atas (overhead / jungkit)
+          // Pintu terbuka ke atas (overhead / jungkit) dengan pivot di tepi atas luar
+          const swing = op.swing || 1;
+          const leafT = 0.044;
           const pivot = new THREE.Group();
-          pivot.position.set(cx, v1 - frameThick, 0);
-          const panel = new THREE.Mesh(new THREE.BoxGeometry(innerW, innerH, 0.045), doorMat);
-          panel.position.set(0, -innerH / 2, 0);
-          panel.castShadow = true;
-          panel.userData = { openingId: op.id, floorNum };
+          pivot.position.set(cx, v1 - frameThick, swing * (T / 2 + 0.004));
+          const panel = buildDoorLeafMesh(innerW, innerH, leafT, doorMat, handleMat, 1, op.id);
+          panel.position.set(0, -innerH / 2, -swing * (leafT / 2 + 0.004));
           pivot.add(panel);
-          const handle = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.032, 0.08), handleMat);
-          handle.position.set(0, -innerH + 0.22, 0);
-          pivot.add(handle);
           group.add(pivot);
 
           this.doorAnimList.push({
@@ -1035,24 +1106,23 @@ export class Viewer3D {
             pivot,
             worldX: worldCenterX,
             worldZ: worldCenterZ,
-            swing: op.swing || 1,
+            swing,
             progress: op.open ? 1 : 0,
           });
         } else {
           const flip = op.flip || 1; // 1 = engsel kiri, -1 = engsel kanan
+          const swing = op.swing || 1;
+          const leafT = 0.044;
+          const hingeU = flip === 1 ? u0 + frameThick : u1 - frameThick;
+          // Engsel dipasang tepat di PERMUKAAN dinding agar pintu membuka rapat rapi tanpa menembus dinding!
+          const hingeZ = swing * (T / 2 + 0.004);
+          const insetZ = -swing * (leafT / 2 + 0.004);
+
           const pivot = new THREE.Group();
-          pivot.position.set(flip === 1 ? u0 + frameThick : u1 - frameThick, v0, 0);
-          const panel = new THREE.Mesh(new THREE.BoxGeometry(innerW, innerH, 0.045), doorMat);
-          panel.position.set(flip * (innerW / 2), innerH / 2, 0);
-          panel.castShadow = true;
-          panel.userData = { openingId: op.id, floorNum };
-          pivot.add(panel);
-          const handle = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), handleMat);
-          handle.position.set(flip * (innerW - 0.1), 1.0, 0.045);
-          pivot.add(handle);
-          const handleBack = handle.clone();
-          handleBack.position.z = -0.045;
-          pivot.add(handleBack);
+          pivot.position.set(hingeU, v0, hingeZ);
+          const leaf = buildDoorLeafMesh(innerW, innerH, leafT, doorMat, handleMat, flip, op.id);
+          leaf.position.set(flip * (innerW / 2), innerH / 2, insetZ);
+          pivot.add(leaf);
           group.add(pivot);
 
           this.doorAnimList.push({
@@ -1062,7 +1132,7 @@ export class Viewer3D {
             pivot,
             worldX: worldCenterX,
             worldZ: worldCenterZ,
-            swing: op.swing || 1,
+            swing,
             flip,
             progress: op.open ? 1 : 0,
           });
@@ -2887,19 +2957,17 @@ export class Viewer3D {
     const dt = Math.min(0.05, ((this._lastTime ? now - this._lastTime : 16) / 1000));
     this._lastTime = now;
 
-    // Animasi halus buka/tutup pintu (Kiri, Kanan, Depan, Belakang, Geser, Ke Atas)
-    // Default sudut buka rapat menghadap dinding (170°), atau 90° jika dipilih user
+    // Animasi halus buka/tutup pintu (sudut tetap 90° rapi & bebas clipping)
     for (const d of this.doorAnimList) {
       const target = d.opening.open ? 1 : 0;
       d.progress += (target - d.progress) * Math.min(1, dt * 8);
-      const openAngle = (d.opening.openAngle === 90 ? Math.PI * 0.5 : Math.PI * 0.94);
       if (d.type === 'door') {
-        d.pivot.rotation.y = -(d.swing || 1) * (d.flip || 1) * d.progress * openAngle;
+        d.pivot.rotation.y = -(d.swing || 1) * (d.flip || 1) * d.progress * (Math.PI * 0.5);
       } else if (d.type === 'double-door') {
-        d.pivot.rotation.y = -(d.swing || 1) * d.progress * openAngle;
-        d.pivot2.rotation.y = (d.swing || 1) * d.progress * openAngle;
+        d.pivot.rotation.y = -(d.swing || 1) * d.progress * (Math.PI * 0.5);
+        d.pivot2.rotation.y = (d.swing || 1) * d.progress * (Math.PI * 0.5);
       } else if (d.type === 'overhead-door') {
-        d.pivot.rotation.x = -(d.swing || 1) * d.progress * (Math.PI * 0.48);
+        d.pivot.rotation.x = -(d.swing || 1) * d.progress * (Math.PI * 0.5);
       } else if (d.type === 'sliding-door') {
         d.pivot.position.x = d.baseX - (d.flip || 1) * d.progress * d.slideDist;
       }
