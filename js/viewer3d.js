@@ -690,7 +690,7 @@ export class Viewer3D {
       side: THREE.DoubleSide,
     });
     const mesh = new THREE.Mesh(geom, mat);
-    mesh.position.y = ceilingY - 0.01;
+    mesh.position.y = ceilingY - 0.025;
     return mesh;
   }
 
@@ -1771,47 +1771,73 @@ export class Viewer3D {
 
     const peakH = Math.min(3.4, Math.max(1.85, Math.min(width, depth) * 0.36));
     const fasciaMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.72 });
+    const soffitMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.92 });
     const ridgeMat = new THREE.MeshStandardMaterial({ color: '#2b1f1a', roughness: 0.6 });
+    const roofBaseY = roofY + 0.1;
+
+    // Lisplang gelap di sekeliling luar + plafon teritisan putih bersih di bawahnya (tidak menggelapkan ruangan dalam!)
+    const addRoofTrim = () => {
+      const soffit = new THREE.Mesh(new THREE.BoxGeometry(width + 0.02, 0.06, depth + 0.02), soffitMat);
+      soffit.position.set(cx, roofY + 0.01, cz);
+      soffit.receiveShadow = true;
+      g.add(soffit);
+      const fascia = new THREE.Mesh(new THREE.BoxGeometry(width + 0.08, 0.14, depth + 0.08), fasciaMat);
+      fascia.position.set(cx, roofY + 0.08, cz);
+      fascia.castShadow = true;
+      g.add(fascia);
+    };
 
     if (this.project.roofStyle === 'gable') {
+      const alongX = width >= depth;
       const shape = new THREE.Shape();
-      shape.moveTo(-depth / 2, 0);
-      shape.lineTo(depth / 2, 0);
+      const span = alongX ? depth : width;
+      const run = alongX ? width : depth;
+      shape.moveTo(-span / 2, 0);
+      shape.lineTo(span / 2, 0);
       shape.lineTo(0, peakH);
       shape.closePath();
-      const geom = new THREE.ExtrudeGeometry(shape, { depth: width, bevelEnabled: false });
-      geom.rotateY(Math.PI / 2);
-      geom.translate(minX, roofY, cz);
+      const geom = new THREE.ExtrudeGeometry(shape, { depth: run, bevelEnabled: false });
+      if (alongX) {
+        geom.rotateY(Math.PI / 2);
+        geom.translate(minX, roofBaseY, cz);
+      } else {
+        geom.translate(cx, roofBaseY, minZ);
+      }
+      geom.computeVertexNormals();
       const mesh = new THREE.Mesh(geom, roofMat);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       g.add(mesh);
-      // Bubungan atas & lisplang bawah atap pelana
-      const ridge = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, width + 0.08, 10), ridgeMat);
-      ridge.rotation.z = Math.PI / 2;
-      ridge.position.set(cx, roofY + peakH, cz);
+      // Bubungan atas atap pelana
+      const ridge = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, run + 0.1, 10), ridgeMat);
+      if (alongX) ridge.rotation.z = Math.PI / 2;
+      else ridge.rotation.x = Math.PI / 2;
+      ridge.position.set(cx, roofBaseY + peakH, cz);
       g.add(ridge);
-      const fascia = new THREE.Mesh(new THREE.BoxGeometry(width + 0.08, 0.18, depth + 0.08), fasciaMat);
-      fascia.position.set(cx, roofY - 0.04, cz);
-      fascia.castShadow = true;
-      g.add(fascia);
+      addRoofTrim();
       return g;
     }
 
-    // Limas (Hip Roof)
-    const ridgeHalf = Math.max(0.2, (width - depth) / 2);
-    const positions = new Float32Array([
-      // Sisi depan
-      minX, roofY, maxZ,   maxX, roofY, maxZ,   cx + ridgeHalf, roofY + peakH, cz,
-      minX, roofY, maxZ,   cx + ridgeHalf, roofY + peakH, cz,   cx - ridgeHalf, roofY + peakH, cz,
-      // Sisi belakang
-      maxX, roofY, minZ,   minX, roofY, minZ,   cx - ridgeHalf, roofY + peakH, cz,
-      maxX, roofY, minZ,   cx - ridgeHalf, roofY + peakH, cz,   cx + ridgeHalf, roofY + peakH, cz,
-      // Sisi kiri
-      minX, roofY, minZ,   minX, roofY, maxZ,   cx - ridgeHalf, roofY + peakH, cz,
-      // Sisi kanan
-      maxX, roofY, maxZ,   maxX, roofY, minZ,   cx + ridgeHalf, roofY + peakH, cz,
-    ]);
+    // Limas (Hip Roof) — mendukung bentuk bangunan melebar MAUPUN memanjang!
+    const alongX = width >= depth;
+    const ridgeHalf = alongX ? Math.max(0.2, (width - depth) / 2) : Math.max(0.2, (depth - width) / 2);
+    const positions = alongX
+      ? new Float32Array([
+          minX, roofBaseY, maxZ,  maxX, roofBaseY, maxZ,  cx + ridgeHalf, roofBaseY + peakH, cz,
+          minX, roofBaseY, maxZ,  cx + ridgeHalf, roofBaseY + peakH, cz,  cx - ridgeHalf, roofBaseY + peakH, cz,
+          maxX, roofBaseY, minZ,  minX, roofBaseY, minZ,  cx - ridgeHalf, roofBaseY + peakH, cz,
+          maxX, roofBaseY, minZ,  cx - ridgeHalf, roofBaseY + peakH, cz,  cx + ridgeHalf, roofBaseY + peakH, cz,
+          minX, roofBaseY, minZ,  minX, roofBaseY, maxZ,  cx - ridgeHalf, roofBaseY + peakH, cz,
+          maxX, roofBaseY, maxZ,  maxX, roofBaseY, minZ,  cx + ridgeHalf, roofBaseY + peakH, cz,
+        ])
+      : new Float32Array([
+          minX, roofBaseY, minZ,  minX, roofBaseY, maxZ,  cx, roofBaseY + peakH, cz + ridgeHalf,
+          minX, roofBaseY, minZ,  cx, roofBaseY + peakH, cz + ridgeHalf,  cx, roofBaseY + peakH, cz - ridgeHalf,
+          maxX, roofBaseY, maxZ,  maxX, roofBaseY, minZ,  cx, roofBaseY + peakH, cz - ridgeHalf,
+          maxX, roofBaseY, maxZ,  cx, roofBaseY + peakH, cz - ridgeHalf,  cx, roofBaseY + peakH, cz + ridgeHalf,
+          minX, roofBaseY, maxZ,  maxX, roofBaseY, maxZ,  cx, roofBaseY + peakH, cz + ridgeHalf,
+          maxX, roofBaseY, minZ,  minX, roofBaseY, minZ,  cx, roofBaseY + peakH, cz - ridgeHalf,
+        ]);
     const geom = new THREE.BufferGeometry();
     geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     const uvs = new Float32Array((positions.length / 3) * 2);
@@ -1829,15 +1855,12 @@ export class Viewer3D {
 
     // Nok / bubungan atas atap limas
     const ridge = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, ridgeHalf * 2 + 0.16, 10), ridgeMat);
-    ridge.rotation.z = Math.PI / 2;
-    ridge.position.set(cx, roofY + peakH, cz);
+    if (alongX) ridge.rotation.z = Math.PI / 2;
+    else ridge.rotation.x = Math.PI / 2;
+    ridge.position.set(cx, roofBaseY + peakH, cz);
     g.add(ridge);
 
-    // Lisplang bawah atap
-    const fascia = new THREE.Mesh(new THREE.BoxGeometry(width + 0.06, 0.2, depth + 0.06), fasciaMat);
-    fascia.position.set(cx, roofY - 0.04, cz);
-    fascia.castShadow = true;
-    g.add(fascia);
+    addRoofTrim();
     return g;
   }
 
