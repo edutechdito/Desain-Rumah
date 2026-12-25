@@ -1,0 +1,1262 @@
+// Editor Denah 2D Interaktif (mendukung Mouse/Trackpad Laptop & Touch/Pinch Android)
+import {
+  getFloor,
+  getWallById,
+  getWallEndpoints,
+  getWallLength,
+  getFloorBounds,
+  addWall,
+  addRoomBox,
+  addOpening,
+  addFurniture,
+  addStair,
+  removeWall,
+  pruneOrphanNodes,
+  computePolygonArea,
+  computePolygonCentroid,
+  pointInPolygon,
+  distToSegment,
+  clamp,
+  roundCoord,
+  FURNITURE_CATALOG,
+} from './model.js';
+
+export class Editor2D {
+  constructor(canvas, callbacks = {}) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.callbacks = callbacks;
+
+    this.project = null;
+    this.tool = 'select'; // 'select' | 'pan' | 'wall' | 'room' | 'door' | 'double-door' | 'sliding-door' | 'window' | 'stair' | 'furniture' | 'delete'
+    this.furnitureKind = 'sofa';
+    this.snapGrid = 0.25;
+    this.showDimensions = true;
+
+    // Kamera 2D (koordinat dunia meter -> layar px)
+    this.camX = 4.5;
+    this.camY = 6.0;
+    this.scale = 48; // pixel per meter
+
+    // Interaksi pointer & multitouch
+    this.pointers = new Map();
+    this.pinchPrevDist = null;
+    this.pinchPrevCenter = null;
+
+    this.hoverWorld = null;
+    this.hoverSnapNode = null;
+    this.hoverWall = null;
+    this.wallChainStart = null; // titik awal saat menggambar dinding berantai
+    this.roomDragStart = null;
+    this.panPrev = null;
+    this.dragState = null;
+    this.selected = null; // { kind: 'wall'|'opening'|'room'|'furniture'|'stair', id }
+    this.spaceDown = false;
+    this.dirty = true;
+    this.rafId = null;
+
+    this.bindEvents();
+    this.resize();
+    this.loop();
+  }
+
+  setProject(project, shouldFit = false) {
+    this.project = project;
+    this.selected = null;
+    this.wallChainStart = null;
+    this.roomDragStart = null;
+    if (shouldFit) this.fitView();
+    this.markDirty();
+  }
+
+  setTool(tool) {
+    this.tool = tool;
+    this.wallChainStart = null;
+    this.roomDragStart = null;
+    this.dragState = null;
+    this.updateCursor();
+    this.markDirty();
+  }
+
+  setFurnitureKind(kind) {
+    this.furnitureKind = kind;
+    this.markDirty();
+  }
+
+  clearSelection() {
+    this.selected = null;
+    this.callbacks.onSelect?.(null);
+    this.markDirty();
+  }
+
+  markDirty() {
+    this.dirty = true;
+  }
+
+  updateCursor() {
+    if (this.spaceDown || this.tool === 'pan') {
+      this.canvas.style.cursor = 'grab';
+    } else if (this.tool === 'delete') {
+      this.canvas.style.cursor = 'not-allowed';
+    } else if (this.tool === 'select') {
+      this.canvas.style.cursor = 'default';
+    } else {
+      this.canvas.style.cursor = 'crosshair';
+    }
+  }
+
+  fitView() {
+    if (!this.project) return;
+    const b = getFloorBounds(this.project);
+    const w = this.canvas.clientWidth || 800;
+    const h = this.canvas.clientHeight || 600;
+    const pad = 1.38;
+    const sx = w / (b.width * pad);
+    const sy = h / (b.depth * pad);
+    this.scale = clamp(Math.min(sx, sy), 18, 120);
+    this.camX = b.cx;
+    this.camY = b.cy;
+    this.markDirty();
+  }
+
+  zoomBy(factor, screenX, screenY) {
+    const cx = screenX ?? this.canvas.clientWidth / 2;
+    const cy = screenY ?? this.canvas.clientHeight / 2;
+    const before = this.screenToWorld(cx, cy);
+    this.scale = clamp(this.scale * factor, 14, 180);
+    const after = this.screenToWorld(cx, cy);
+    this.camX += before.x - after.x;
+    this.camY += before.y - after.y;
+    this.markDirty();
+  }
+
+  resize() {
+    const rect = this.canvas.parentElement?.getBoundingClientRect();
+    const w = Math.max(100, Math.floor(rect?.width || window.innerWidth));
+    const h = Math.max(100, Math.floor(rect?.height || window.innerHeight));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.canvas.width = Math.floor(w * dpr);
+    this.canvas.height = Math.floor(h * dpr);
+    this.canvas.style.width = `${w}px`;
+    this.canvas.style.height = `${h}px`;
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.markDirty();
+  }
+
+  worldToScreen(wx, wy) {
+    const w = this.canvas.clientWidth || 800;
+    const h = this.canvas.clientHeight || 600;
+    return {
+      x: (wx - this.camX) * this.scale + w / 2,
+      y: (wy - this.camY) * this.scale + h / 2,
+    };
+  }
+
+  screenToWorld(sx, sy) {
+    const w = this.canvas.clientWidth || 800;
+    const h = this.canvas.clientHeight || 600;
+    return {
+      x: (sx - w / 2) / this.scale + this.camX,
+      y: (sy - h / 2) / this.scale + this.camY,
+    };
+  }
+
+  snapPoint(wx, wy, refPoint = null) {
+    const floor = getFloor(this.project);
+    const nodeSnapMeters = 15 / this.scale;
+    let bestNode = null;
+    let bestDist = nodeSnapMeters;
+    for (const n of floor.nodes) {
+      const d = Math.hypot(n.x - wx, n.y - wy);
+      if (d < bestDist) {
+        bestDist = d;
+        bestNode = n;
+      }
+    }
+    if (bestNode) {
+      return { x: bestNode.x, y: bestNode.y, node: bestNode };
+    }
+
+    // Jika lantai 2, juga snap lembut ke titik lantai 1
+    if (this.project.activeFloor === 2) {
+      const f1 = getFloor(this.project, 1);
+      for (const n of f1.nodes) {
+        const d = Math.hypot(n.x - wx, n.y - wy);
+        if (d < nodeSnapMeters * 0.85) {
+          return { x: n.x, y: n.y, node: null };
+        }
+      }
+    }
+
+    let x = Math.round(wx / this.snapGrid) * this.snapGrid;
+    let y = Math.round(wy / this.snapGrid) * this.snapGrid;
+
+    if (refPoint) {
+      const dx = Math.abs(wx - refPoint.x);
+      const dy = Math.abs(wy - refPoint.y);
+      if (dx < 0.2 && dy > 0.4) x = refPoint.x;
+      if (dy < 0.2 && dx > 0.4) y = refPoint.y;
+    }
+
+    return { x: roundCoord(x), y: roundCoord(y), node: null };
+  }
+
+  findWallAt(wx, wy, toleranceMeters = 14 / this.scale) {
+    const floor = getFloor(this.project);
+    let best = null;
+    let minDist = toleranceMeters;
+    for (const wall of floor.walls) {
+      const ep = getWallEndpoints(floor, wall);
+      if (!ep) continue;
+      const res = distToSegment(wx, wy, ep.a.x, ep.a.y, ep.b.x, ep.b.y);
+      const eff = res.dist - wall.thickness * 0.5;
+      if (eff < minDist) {
+        minDist = eff;
+        best = { wall, t: res.t, cx: res.cx, cy: res.cy, ep };
+      }
+    }
+    return best;
+  }
+
+  findOpeningAt(wx, wy) {
+    const floor = getFloor(this.project);
+    const tol = Math.max(0.28, 16 / this.scale);
+    for (const op of floor.openings) {
+      const wall = getWallById(floor, op.wallId);
+      if (!wall) continue;
+      const ep = getWallEndpoints(floor, wall);
+      if (!ep) continue;
+      const px = ep.a.x + (ep.b.x - ep.a.x) * op.t;
+      const py = ep.a.y + (ep.b.y - ep.a.y) * op.t;
+      if (Math.hypot(wx - px, wy - py) <= Math.max(tol, op.width * 0.48)) {
+        return op;
+      }
+    }
+    return null;
+  }
+
+  findFurnitureAt(wx, wy) {
+    const floor = getFloor(this.project);
+    for (let i = floor.furniture.length - 1; i >= 0; i--) {
+      const item = floor.furniture[i];
+      const dx = wx - item.x;
+      const dy = wy - item.y;
+      const c = Math.cos(-item.rotation);
+      const s = Math.sin(-item.rotation);
+      const lx = dx * c - dy * s;
+      const ly = dx * s + dy * c;
+      if (Math.abs(lx) <= item.width / 2 + 0.12 && Math.abs(ly) <= item.depth / 2 + 0.12) {
+        return item;
+      }
+    }
+    return null;
+  }
+
+  findStairAt(wx, wy) {
+    const floor = getFloor(this.project);
+    for (let i = floor.stairs.length - 1; i >= 0; i--) {
+      const st = floor.stairs[i];
+      const dx = wx - st.x;
+      const dy = wy - st.y;
+      const c = Math.cos(-st.rotation);
+      const s = Math.sin(-st.rotation);
+      const lx = dx * c - dy * s;
+      const ly = dx * s + dy * c;
+      if (Math.abs(lx) <= st.length / 2 + 0.15 && Math.abs(ly) <= st.width / 2 + 0.15) {
+        return st;
+      }
+    }
+    return null;
+  }
+
+  findNodeAt(wx, wy) {
+    const floor = getFloor(this.project);
+    const tol = 14 / this.scale;
+    let best = null;
+    let bestDist = tol;
+    for (const n of floor.nodes) {
+      const d = Math.hypot(n.x - wx, n.y - wy);
+      if (d < bestDist) {
+        bestDist = d;
+        best = n;
+      }
+    }
+    return best;
+  }
+
+  findRoomAt(wx, wy) {
+    const floor = getFloor(this.project);
+    for (let i = floor.rooms.length - 1; i >= 0; i--) {
+      const r = floor.rooms[i];
+      if (pointInPolygon(wx, wy, r.points)) return r;
+    }
+    return null;
+  }
+
+  getLocalXY(e) {
+    const rect = this.canvas.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+
+  bindEvents() {
+    this.canvas.style.touchAction = 'none';
+
+    this.onPointerDown = (e) => {
+      if (!this.project) return;
+      this.canvas.setPointerCapture?.(e.pointerId);
+      const pt = this.getLocalXY(e);
+      this.pointers.set(e.pointerId, pt);
+
+      // Multitouch pinch-zoom di Android
+      if (this.pointers.size === 2) {
+        this.dragState = null;
+        this.roomDragStart = null;
+        const pts = [...this.pointers.values()];
+        this.pinchPrevDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        this.pinchPrevCenter = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+        return;
+      }
+
+      if (e.button === 1 || this.spaceDown || this.tool === 'pan') {
+        this.panPrev = pt;
+        this.canvas.style.cursor = 'grabbing';
+        return;
+      }
+
+      const world = this.screenToWorld(pt.x, pt.y);
+      const floor = getFloor(this.project);
+
+      if (this.tool === 'wall') {
+        const snapped = this.snapPoint(world.x, world.y, this.wallChainStart);
+        if (!this.wallChainStart) {
+          this.wallChainStart = { x: snapped.x, y: snapped.y };
+        } else {
+          const dist = Math.hypot(snapped.x - this.wallChainStart.x, snapped.y - this.wallChainStart.y);
+          if (dist >= 0.25) {
+            this.callbacks.onBeforeMutate?.();
+            addWall(floor, this.wallChainStart.x, this.wallChainStart.y, snapped.x, snapped.y);
+            this.wallChainStart = { x: snapped.x, y: snapped.y };
+            this.callbacks.onMutate?.();
+          } else {
+            this.wallChainStart = null;
+          }
+        }
+        this.markDirty();
+        return;
+      }
+
+      if (this.tool === 'room') {
+        const snapped = this.snapPoint(world.x, world.y);
+        this.roomDragStart = { x: snapped.x, y: snapped.y };
+        this.hoverWorld = { x: snapped.x, y: snapped.y };
+        this.markDirty();
+        return;
+      }
+
+      if (['door', 'double-door', 'sliding-door', 'window'].includes(this.tool)) {
+        const hit = this.findWallAt(world.x, world.y, Math.max(0.45, 22 / this.scale));
+        if (hit) {
+          this.callbacks.onBeforeMutate?.();
+          const op = addOpening(floor, hit.wall.id, this.tool, hit.t);
+          if (op) {
+            this.selected = { kind: 'opening', id: op.id };
+            this.callbacks.onSelect?.(this.selected);
+            this.callbacks.onMutate?.();
+            this.callbacks.onToast?.(
+              this.tool === 'window' ? 'Jendela terpasang di dinding' : 'Pintu terpasang di dinding'
+            );
+          }
+        } else {
+          this.callbacks.onToast?.('Ketuk langsung pada garis dinding untuk memasang bukaan');
+        }
+        this.markDirty();
+        return;
+      }
+
+      if (this.tool === 'stair') {
+        if (this.project.activeFloor !== 1) {
+          this.callbacks.onToast?.('Tangga diletakkan di Lantai 1 (otomatis menembus Lantai 2)');
+          return;
+        }
+        const snapped = this.snapPoint(world.x, world.y);
+        this.callbacks.onBeforeMutate?.();
+        const st = addStair(floor, snapped.x, snapped.y);
+        this.selected = { kind: 'stair', id: st.id };
+        this.callbacks.onSelect?.(this.selected);
+        this.callbacks.onMutate?.();
+        this.callbacks.onToast?.('Tangga ditambahkan — putar di panel properti jika perlu');
+        this.markDirty();
+        return;
+      }
+
+      if (this.tool === 'furniture') {
+        const snapped = this.snapPoint(world.x, world.y);
+        this.callbacks.onBeforeMutate?.();
+        const item = addFurniture(floor, this.furnitureKind, snapped.x, snapped.y);
+        this.selected = { kind: 'furniture', id: item.id };
+        this.callbacks.onSelect?.(this.selected);
+        this.callbacks.onMutate?.();
+        this.markDirty();
+        return;
+      }
+
+      if (this.tool === 'delete') {
+        const hitOp = this.findOpeningAt(world.x, world.y);
+        if (hitOp) {
+          this.callbacks.onBeforeMutate?.();
+          floor.openings = floor.openings.filter((o) => o.id !== hitOp.id);
+          this.callbacks.onMutate?.();
+          this.clearSelection();
+          return;
+        }
+        const hitFurn = this.findFurnitureAt(world.x, world.y);
+        if (hitFurn) {
+          this.callbacks.onBeforeMutate?.();
+          floor.furniture = floor.furniture.filter((f) => f.id !== hitFurn.id);
+          this.callbacks.onMutate?.();
+          this.clearSelection();
+          return;
+        }
+        const hitStair = this.findStairAt(world.x, world.y);
+        if (hitStair) {
+          this.callbacks.onBeforeMutate?.();
+          floor.stairs = floor.stairs.filter((s) => s.id !== hitStair.id);
+          this.callbacks.onMutate?.();
+          this.clearSelection();
+          return;
+        }
+        const hitWall = this.findWallAt(world.x, world.y);
+        if (hitWall) {
+          this.callbacks.onBeforeMutate?.();
+          removeWall(floor, hitWall.wall.id);
+          this.callbacks.onMutate?.();
+          this.clearSelection();
+          return;
+        }
+        const hitRoom = this.findRoomAt(world.x, world.y);
+        if (hitRoom) {
+          this.callbacks.onBeforeMutate?.();
+          floor.rooms = floor.rooms.filter((r) => r.id !== hitRoom.id);
+          this.callbacks.onMutate?.();
+          this.clearSelection();
+          return;
+        }
+        return;
+      }
+
+      // Mode 'select'
+      const hitNode = this.findNodeAt(world.x, world.y);
+      if (hitNode) {
+        this.dragState = { kind: 'node', id: hitNode.id, pushedUndo: false };
+        return;
+      }
+      const hitOp = this.findOpeningAt(world.x, world.y);
+      if (hitOp) {
+        this.selected = { kind: 'opening', id: hitOp.id };
+        this.callbacks.onSelect?.(this.selected);
+        this.dragState = { kind: 'opening', id: hitOp.id, pushedUndo: false };
+        this.markDirty();
+        return;
+      }
+      const hitFurn = this.findFurnitureAt(world.x, world.y);
+      if (hitFurn) {
+        this.selected = { kind: 'furniture', id: hitFurn.id };
+        this.callbacks.onSelect?.(this.selected);
+        this.dragState = {
+          kind: 'furniture',
+          id: hitFurn.id,
+          offX: hitFurn.x - world.x,
+          offY: hitFurn.y - world.y,
+          pushedUndo: false,
+        };
+        this.markDirty();
+        return;
+      }
+      const hitStair = this.findStairAt(world.x, world.y);
+      if (hitStair) {
+        this.selected = { kind: 'stair', id: hitStair.id };
+        this.callbacks.onSelect?.(this.selected);
+        this.dragState = {
+          kind: 'stair',
+          id: hitStair.id,
+          offX: hitStair.x - world.x,
+          offY: hitStair.y - world.y,
+          pushedUndo: false,
+        };
+        this.markDirty();
+        return;
+      }
+      const hitWall = this.findWallAt(world.x, world.y);
+      if (hitWall) {
+        this.selected = { kind: 'wall', id: hitWall.wall.id };
+        this.callbacks.onSelect?.(this.selected);
+        this.markDirty();
+        return;
+      }
+      const hitRoom = this.findRoomAt(world.x, world.y);
+      if (hitRoom) {
+        this.selected = { kind: 'room', id: hitRoom.id };
+        this.callbacks.onSelect?.(this.selected);
+        this.markDirty();
+        return;
+      }
+
+      // Klik area kosong -> pan dengan drag
+      this.clearSelection();
+      this.panPrev = pt;
+    };
+
+    this.onPointerMove = (e) => {
+      if (!this.project) return;
+      const pt = this.getLocalXY(e);
+      if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, pt);
+
+      if (this.pointers.size === 2) {
+        const pts = [...this.pointers.values()];
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const center = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+        if (this.pinchPrevDist && dist > 10) {
+          this.zoomBy(dist / this.pinchPrevDist, center.x, center.y);
+        }
+        if (this.pinchPrevCenter) {
+          this.camX -= (center.x - this.pinchPrevCenter.x) / this.scale;
+          this.camY -= (center.y - this.pinchPrevCenter.y) / this.scale;
+        }
+        this.pinchPrevDist = dist;
+        this.pinchPrevCenter = center;
+        this.markDirty();
+        return;
+      }
+
+      if (this.panPrev) {
+        this.camX -= (pt.x - this.panPrev.x) / this.scale;
+        this.camY -= (pt.y - this.panPrev.y) / this.scale;
+        this.panPrev = pt;
+        this.markDirty();
+        return;
+      }
+
+      const world = this.screenToWorld(pt.x, pt.y);
+      const floor = getFloor(this.project);
+
+      if (this.dragState) {
+        if (!this.dragState.pushedUndo) {
+          this.callbacks.onBeforeMutate?.();
+          this.dragState.pushedUndo = true;
+        }
+        if (this.dragState.kind === 'node') {
+          const node = floor.nodes.find((n) => n.id === this.dragState.id);
+          if (node) {
+            const x = roundCoord(Math.round(world.x / this.snapGrid) * this.snapGrid);
+            const y = roundCoord(Math.round(world.y / this.snapGrid) * this.snapGrid);
+            node.x = x;
+            node.y = y;
+            this.callbacks.onMutate?.(true);
+          }
+        } else if (this.dragState.kind === 'opening') {
+          const op = floor.openings.find((o) => o.id === this.dragState.id);
+          if (op) {
+            const wall = getWallById(floor, op.wallId);
+            const ep = wall ? getWallEndpoints(floor, wall) : null;
+            if (wall && ep) {
+              const len = Math.hypot(ep.b.x - ep.a.x, ep.b.y - ep.a.y);
+              const res = distToSegment(world.x, world.y, ep.a.x, ep.a.y, ep.b.x, ep.b.y);
+              const margin = (op.width / 2 + 0.08) / Math.max(len, 0.01);
+              op.t = roundCoord(clamp(res.t, Math.min(0.5, margin), Math.max(0.5, 1 - margin)));
+              this.callbacks.onMutate?.(true);
+            }
+          }
+        } else if (this.dragState.kind === 'furniture') {
+          const item = floor.furniture.find((f) => f.id === this.dragState.id);
+          if (item) {
+            const step = 0.1;
+            item.x = roundCoord(Math.round((world.x + this.dragState.offX) / step) * step);
+            item.y = roundCoord(Math.round((world.y + this.dragState.offY) / step) * step);
+            this.callbacks.onMutate?.(true);
+          }
+        } else if (this.dragState.kind === 'stair') {
+          const st = floor.stairs.find((s) => s.id === this.dragState.id);
+          if (st) {
+            const step = 0.1;
+            st.x = roundCoord(Math.round((world.x + this.dragState.offX) / step) * step);
+            st.y = roundCoord(Math.round((world.y + this.dragState.offY) / step) * step);
+            this.callbacks.onMutate?.(true);
+          }
+        }
+        this.markDirty();
+        return;
+      }
+
+      if (this.tool === 'wall' || this.tool === 'room') {
+        const snapped = this.snapPoint(world.x, world.y, this.wallChainStart);
+        this.hoverWorld = { x: snapped.x, y: snapped.y };
+        this.hoverSnapNode = snapped.node;
+        this.hoverWall = null;
+      } else if (['door', 'double-door', 'sliding-door', 'window'].includes(this.tool)) {
+        this.hoverWall = this.findWallAt(world.x, world.y, Math.max(0.45, 22 / this.scale));
+        this.hoverWorld = world;
+      } else if (this.tool === 'furniture' || this.tool === 'stair') {
+        const snapped = this.snapPoint(world.x, world.y);
+        this.hoverWorld = { x: snapped.x, y: snapped.y };
+        this.hoverWall = null;
+      } else {
+        this.hoverWorld = world;
+        this.hoverWall = null;
+        this.hoverSnapNode = null;
+      }
+      this.markDirty();
+    };
+
+    this.onPointerUp = (e) => {
+      this.pointers.delete(e.pointerId);
+      if (this.pointers.size < 2) {
+        this.pinchPrevDist = null;
+        this.pinchPrevCenter = null;
+      }
+      if (this.roomDragStart && this.hoverWorld && this.tool === 'room') {
+        const w = Math.abs(this.hoverWorld.x - this.roomDragStart.x);
+        const h = Math.abs(this.hoverWorld.y - this.roomDragStart.y);
+        if (w >= 0.8 && h >= 0.8) {
+          this.callbacks.onBeforeMutate?.();
+          const room = addRoomBox(
+            getFloor(this.project),
+            this.roomDragStart.x,
+            this.roomDragStart.y,
+            this.hoverWorld.x,
+            this.hoverWorld.y
+          );
+          if (room) {
+            this.selected = { kind: 'room', id: room.id };
+            this.callbacks.onSelect?.(this.selected);
+            this.callbacks.onMutate?.();
+          }
+        }
+        this.roomDragStart = null;
+      }
+      if (this.dragState?.pushedUndo) {
+        pruneOrphanNodes(getFloor(this.project));
+        this.callbacks.onMutate?.(false);
+      }
+      this.dragState = null;
+      this.panPrev = null;
+      this.updateCursor();
+      this.markDirty();
+    };
+
+    this.onDoubleClick = () => {
+      if (this.tool === 'wall' && this.wallChainStart) {
+        this.wallChainStart = null;
+        this.markDirty();
+      }
+    };
+
+    this.onWheel = (e) => {
+      e.preventDefault();
+      const pt = this.getLocalXY(e);
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      this.zoomBy(factor, pt.x, pt.y);
+    };
+
+    this.onKeyDown = (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+      if (e.code === 'Space') {
+        this.spaceDown = true;
+        this.updateCursor();
+      } else if (e.key === 'Escape') {
+        this.wallChainStart = null;
+        this.roomDragStart = null;
+        this.clearSelection();
+        this.markDirty();
+      } else if (e.key === 'Enter' && this.tool === 'wall') {
+        this.wallChainStart = null;
+        this.markDirty();
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && this.selected) {
+        this.deleteSelected();
+      } else if ((e.key === 'r' || e.key === 'R') && this.selected) {
+        this.rotateSelected(Math.PI / 4);
+      }
+    };
+
+    this.onKeyUp = (e) => {
+      if (e.code === 'Space') {
+        this.spaceDown = false;
+        this.updateCursor();
+      }
+    };
+
+    this.canvas.addEventListener('pointerdown', this.onPointerDown);
+    this.canvas.addEventListener('pointermove', this.onPointerMove);
+    window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('pointercancel', this.onPointerUp);
+    this.canvas.addEventListener('dblclick', this.onDoubleClick);
+    this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+  }
+
+  deleteSelected() {
+    if (!this.selected || !this.project) return;
+    const floor = getFloor(this.project);
+    this.callbacks.onBeforeMutate?.();
+    if (this.selected.kind === 'wall') removeWall(floor, this.selected.id);
+    else if (this.selected.kind === 'opening')
+      floor.openings = floor.openings.filter((o) => o.id !== this.selected.id);
+    else if (this.selected.kind === 'room') floor.rooms = floor.rooms.filter((r) => r.id !== this.selected.id);
+    else if (this.selected.kind === 'furniture')
+      floor.furniture = floor.furniture.filter((f) => f.id !== this.selected.id);
+    else if (this.selected.kind === 'stair') floor.stairs = floor.stairs.filter((s) => s.id !== this.selected.id);
+    this.clearSelection();
+    this.callbacks.onMutate?.();
+  }
+
+  rotateSelected(deltaRad = Math.PI / 2) {
+    if (!this.selected || !this.project) return;
+    const floor = getFloor(this.project);
+    if (this.selected.kind === 'furniture') {
+      const f = floor.furniture.find((i) => i.id === this.selected.id);
+      if (f) {
+        this.callbacks.onBeforeMutate?.();
+        f.rotation = (f.rotation || 0) + deltaRad;
+        this.callbacks.onMutate?.();
+        this.markDirty();
+      }
+    } else if (this.selected.kind === 'stair') {
+      const s = floor.stairs.find((i) => i.id === this.selected.id);
+      if (s) {
+        this.callbacks.onBeforeMutate?.();
+        s.rotation = (s.rotation || 0) + deltaRad;
+        this.callbacks.onMutate?.();
+        this.markDirty();
+      }
+    }
+  }
+
+  loop() {
+    this.rafId = requestAnimationFrame(() => this.loop());
+    if (this.dirty) {
+      this.dirty = false;
+      this.render();
+    }
+  }
+
+  render() {
+    const ctx = this.ctx;
+    const w = this.canvas.clientWidth || 800;
+    const h = this.canvas.clientHeight || 600;
+
+    // Background blueprint terang yang bersih
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fillRect(0, 0, w, h);
+
+    this.drawGrid(ctx, w, h);
+
+    if (!this.project) return;
+
+    const activeFloor = getFloor(this.project);
+
+    // Bayangan denah Lantai 1 (underlay) saat mengedit Lantai 2
+    if (this.project.activeFloor === 2) {
+      this.drawUnderlayFloor1(ctx, getFloor(this.project, 1));
+    }
+
+    // 1. Ruangan / Lantai
+    for (const room of activeFloor.rooms) {
+      this.drawRoom(ctx, room, this.selected?.kind === 'room' && this.selected.id === room.id);
+    }
+
+    // 2. Tangga (tampilkan juga tangga lantai 1 sebagai lubang di lantai 2)
+    const stairsToDraw =
+      this.project.activeFloor === 1 ? activeFloor.stairs : getFloor(this.project, 1).stairs;
+    for (const st of stairsToDraw) {
+      this.drawStair(
+        ctx,
+        st,
+        this.selected?.kind === 'stair' && this.selected.id === st.id,
+        this.project.activeFloor === 2
+      );
+    }
+
+    // 3. Furnitur
+    for (const item of activeFloor.furniture) {
+      this.drawFurniture(
+        ctx,
+        item,
+        this.selected?.kind === 'furniture' && this.selected.id === item.id
+      );
+    }
+
+    // 4. Dinding & Dimensi
+    for (const wall of activeFloor.walls) {
+      this.drawWall(ctx, activeFloor, wall, this.selected?.kind === 'wall' && this.selected.id === wall.id);
+    }
+
+    // 5. Bukaan (Pintu & Jendela)
+    for (const op of activeFloor.openings) {
+      this.drawOpening(
+        ctx,
+        activeFloor,
+        op,
+        this.selected?.kind === 'opening' && this.selected.id === op.id
+      );
+    }
+
+    // 6. Titik sudut (Node) dinding
+    if (this.tool === 'select' || this.tool === 'wall' || this.tool === 'room') {
+      for (const n of activeFloor.nodes) {
+        const sp = this.worldToScreen(n.x, n.y);
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, this.hoverSnapNode?.id === n.id ? 6 : 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = this.hoverSnapNode?.id === n.id ? '#10b981' : '#334155';
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+    }
+
+    // 7. Pratinjau alat gambar aktif
+    this.drawToolPreview(ctx);
+
+    // 8. Skala bar sederhana di kiri bawah
+    this.drawScaleBar(ctx, w, h);
+  }
+
+  drawGrid(ctx, w, h) {
+    const tl = this.screenToWorld(0, 0);
+    const br = this.screenToWorld(w, h);
+    const minX = Math.floor(tl.x);
+    const maxX = Math.ceil(br.x);
+    const minY = Math.floor(tl.y);
+    const maxY = Math.ceil(br.y);
+
+    // Minor grid 0.5m
+    if (this.scale >= 28) {
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let x = minX; x <= maxX; x += 0.5) {
+        const sx = this.worldToScreen(x, 0).x;
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, h);
+      }
+      for (let y = minY; y <= maxY; y += 0.5) {
+        const sy = this.worldToScreen(0, y).y;
+        ctx.moveTo(0, sy);
+        ctx.lineTo(w, sy);
+      }
+      ctx.stroke();
+    }
+
+    // Major grid 1m
+    ctx.strokeStyle = 'rgba(100, 116, 139, 0.28)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = minX; x <= maxX; x += 1) {
+      const sx = this.worldToScreen(x, 0).x;
+      ctx.moveTo(sx, 0);
+      ctx.lineTo(sx, h);
+    }
+    for (let y = minY; y <= maxY; y += 1) {
+      const sy = this.worldToScreen(0, y).y;
+      ctx.moveTo(0, sy);
+      ctx.lineTo(w, sy);
+    }
+    ctx.stroke();
+
+    // Sumbu asal (0,0)
+    const o = this.worldToScreen(0, 0);
+    ctx.strokeStyle = 'rgba(14, 165, 233, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(o.x - 16, o.y);
+    ctx.lineTo(o.x + 16, o.y);
+    ctx.moveTo(o.x, o.y - 16);
+    ctx.lineTo(o.x, o.y + 16);
+    ctx.stroke();
+  }
+
+  drawUnderlayFloor1(ctx, f1) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(14, 165, 233, 0.35)';
+    ctx.setLineDash([6, 5]);
+    ctx.lineWidth = 2;
+    for (const wall of f1.walls) {
+      const ep = getWallEndpoints(f1, wall);
+      if (!ep) continue;
+      const a = this.worldToScreen(ep.a.x, ep.a.y);
+      const b = this.worldToScreen(ep.b.x, ep.b.y);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  drawRoom(ctx, room, isSelected) {
+    if (!room.points || room.points.length < 3) return;
+    ctx.save();
+    ctx.beginPath();
+    room.points.forEach((p, idx) => {
+      const sp = this.worldToScreen(p.x, p.y);
+      if (idx === 0) ctx.moveTo(sp.x, sp.y);
+      else ctx.lineTo(sp.x, sp.y);
+    });
+    ctx.closePath();
+    ctx.fillStyle = room.floorColor || '#e7e0d4';
+    ctx.globalAlpha = 0.85;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    if (isSelected) {
+      ctx.strokeStyle = '#0284c7';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+
+    // Label nama & luas m²
+    const c = computePolygonCentroid(room.points);
+    const sc = this.worldToScreen(c.x, c.y);
+    const area = computePolygonArea(room.points);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const fontSize = clamp(Math.round(this.scale * 0.27), 10, 14);
+    ctx.font = `600 ${fontSize}px system-ui, sans-serif`;
+    ctx.fillStyle = '#1e293b';
+    ctx.fillText(room.name, sc.x, sc.y - fontSize * 0.52);
+    ctx.font = `500 ${Math.max(9, fontSize - 2)}px system-ui, sans-serif`;
+    ctx.fillStyle = '#475569';
+    ctx.fillText(`${area.toFixed(1)} m²`, sc.x, sc.y + fontSize * 0.62);
+    ctx.restore();
+  }
+
+  drawWall(ctx, floor, wall, isSelected) {
+    const ep = getWallEndpoints(floor, wall);
+    if (!ep) return;
+    const a = this.worldToScreen(ep.a.x, ep.a.y);
+    const b = this.worldToScreen(ep.b.x, ep.b.y);
+    const thickPx = Math.max(4, wall.thickness * this.scale);
+
+    ctx.save();
+    ctx.lineCap = 'square';
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.strokeStyle = isSelected ? '#0284c7' : wall.height < 1.5 ? '#64748b' : '#0f172a';
+    ctx.lineWidth = thickPx + (isSelected ? 3 : 0);
+    ctx.stroke();
+
+    // Isi dinding bagian dalam agar terlihat tebal seperti CAD
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.strokeStyle = isSelected ? '#bae6fd' : wall.height < 1.5 ? '#94a3b8' : '#334155';
+    ctx.lineWidth = Math.max(2, thickPx - 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Dimensi panjang dinding
+    const len = Math.hypot(ep.b.x - ep.a.x, ep.b.y - ep.a.y);
+    if (this.showDimensions && len >= 0.7 && this.scale >= 24) {
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2;
+      let angle = Math.atan2(b.y - a.y, b.x - a.x);
+      if (angle > Math.PI / 2 || angle < -Math.PI / 2) angle += Math.PI;
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(angle);
+      ctx.font = '600 10px system-ui, sans-serif';
+      const label = `${len.toFixed(2)}m`;
+      const tw = ctx.measureText(label).width;
+      const offsetY = -(thickPx / 2 + 8);
+      ctx.fillStyle = 'rgba(255,255,255,0.86)';
+      ctx.fillRect(-tw / 2 - 3, offsetY - 6, tw + 6, 12);
+      ctx.fillStyle = '#0f172a';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, 0, offsetY);
+      ctx.restore();
+    }
+  }
+
+  drawOpening(ctx, floor, op, isSelected) {
+    const wall = getWallById(floor, op.wallId);
+    if (!wall) return;
+    const ep = getWallEndpoints(floor, wall);
+    if (!ep) return;
+    const cx = ep.a.x + (ep.b.x - ep.a.x) * op.t;
+    const cy = ep.a.y + (ep.b.y - ep.a.y) * op.t;
+    const sc = this.worldToScreen(cx, cy);
+    const angle = Math.atan2(ep.b.y - ep.a.y, ep.b.x - ep.a.x);
+    const wPx = op.width * this.scale;
+    const tPx = Math.max(5, wall.thickness * this.scale + 2);
+
+    ctx.save();
+    ctx.translate(sc.x, sc.y);
+    ctx.rotate(angle);
+
+    // Kosongkan potongan dinding
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fillRect(-wPx / 2, -tPx / 2, wPx, tPx);
+
+    if (op.type === 'window') {
+      ctx.strokeStyle = isSelected ? '#0284c7' : '#0ea5e9';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-wPx / 2, -tPx / 2 + 1, wPx, tPx - 2);
+      ctx.beginPath();
+      ctx.moveTo(-wPx / 2, 0);
+      ctx.lineTo(wPx / 2, 0);
+      ctx.stroke();
+    } else if (op.type === 'sliding-door') {
+      ctx.strokeStyle = isSelected ? '#0284c7' : '#d97706';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(-wPx / 2, -2);
+      ctx.lineTo(wPx * 0.08, -2);
+      ctx.moveTo(-wPx * 0.08, 2);
+      ctx.lineTo(wPx / 2, 2);
+      ctx.stroke();
+    } else if (op.type === 'double-door') {
+      const half = wPx / 2;
+      const swing = op.swing || 1;
+      ctx.strokeStyle = isSelected ? '#0284c7' : '#b45309';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(-half, 0);
+      ctx.lineTo(-half, swing * half);
+      ctx.moveTo(half, 0);
+      ctx.lineTo(half, swing * half);
+      ctx.stroke();
+      ctx.strokeStyle = isSelected ? 'rgba(2,132,199,0.6)' : 'rgba(180,83,9,0.5)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(-half, 0, half, swing > 0 ? 0 : -Math.PI / 2, swing > 0 ? Math.PI / 2 : 0);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(half, 0, half, swing > 0 ? Math.PI / 2 : Math.PI, swing > 0 ? Math.PI : Math.PI * 1.5);
+      ctx.stroke();
+    } else {
+      const swing = op.swing || 1;
+      ctx.strokeStyle = isSelected ? '#0284c7' : '#b45309';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-wPx / 2, 0);
+      ctx.lineTo(-wPx / 2, swing * wPx);
+      ctx.stroke();
+      ctx.strokeStyle = isSelected ? 'rgba(2,132,199,0.6)' : 'rgba(180,83,9,0.55)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(-wPx / 2, 0, wPx, swing > 0 ? 0 : -Math.PI / 2, swing > 0 ? Math.PI / 2 : 0);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  drawStair(ctx, st, isSelected, asHole) {
+    const sc = this.worldToScreen(st.x, st.y);
+    const lPx = st.length * this.scale;
+    const wPx = st.width * this.scale;
+    ctx.save();
+    ctx.translate(sc.x, sc.y);
+    ctx.rotate(st.rotation);
+
+    ctx.fillStyle = asHole ? 'rgba(226, 232, 240, 0.92)' : '#e2d5c3';
+    ctx.fillRect(-lPx / 2, -wPx / 2, lPx, wPx);
+    ctx.strokeStyle = isSelected ? '#0284c7' : asHole ? '#0ea5e9' : '#78350f';
+    ctx.lineWidth = isSelected ? 3 : 2;
+    if (asHole) ctx.setLineDash([6, 4]);
+    ctx.strokeRect(-lPx / 2, -wPx / 2, lPx, wPx);
+    ctx.setLineDash([]);
+
+    if (asHole) {
+      // Simbol lubang tangga di Lantai 2
+      ctx.strokeStyle = 'rgba(14,165,233,0.45)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-lPx / 2, -wPx / 2);
+      ctx.lineTo(lPx / 2, wPx / 2);
+      ctx.moveTo(lPx / 2, -wPx / 2);
+      ctx.lineTo(-lPx / 2, wPx / 2);
+      ctx.stroke();
+    } else {
+      const steps = st.steps || 14;
+      ctx.strokeStyle = 'rgba(120, 53, 15, 0.65)';
+      ctx.lineWidth = 1;
+      for (let i = 1; i < steps; i++) {
+        const lx = -lPx / 2 + (lPx * i) / steps;
+        ctx.beginPath();
+        ctx.moveTo(lx, -wPx / 2);
+        ctx.lineTo(lx, wPx / 2);
+        ctx.stroke();
+      }
+      // Panah arah naik
+      ctx.strokeStyle = '#b45309';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-lPx * 0.34, 0);
+      ctx.lineTo(lPx * 0.34, 0);
+      ctx.lineTo(lPx * 0.2, -8);
+      ctx.moveTo(lPx * 0.34, 0);
+      ctx.lineTo(lPx * 0.2, 8);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  drawFurniture(ctx, item, isSelected) {
+    const sc = this.worldToScreen(item.x, item.y);
+    const wPx = item.width * this.scale;
+    const dPx = item.depth * this.scale;
+    ctx.save();
+    ctx.translate(sc.x, sc.y);
+    ctx.rotate(item.rotation || 0);
+
+    if (item.kind === 'plant') {
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(8, wPx * 0.48), 0, Math.PI * 2);
+      ctx.fillStyle = '#22c55e';
+      ctx.globalAlpha = 0.85;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = isSelected ? '#0284c7' : '#166534';
+      ctx.lineWidth = isSelected ? 2.5 : 1.5;
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = item.color || '#64748b';
+      ctx.globalAlpha = 0.82;
+      ctx.fillRect(-wPx / 2, -dPx / 2, wPx, dPx);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = isSelected ? '#0284c7' : 'rgba(15,23,42,0.55)';
+      ctx.lineWidth = isSelected ? 2.5 : 1.2;
+      ctx.strokeRect(-wPx / 2, -dPx / 2, wPx, dPx);
+
+      // Detail bantal kasur / kap mobil agar mudah dikenali di 2D
+      if (item.kind === 'bed') {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(-wPx * 0.42, -dPx * 0.44, wPx * 0.36, dPx * 0.22);
+        ctx.fillRect(wPx * 0.06, -dPx * 0.44, wPx * 0.36, dPx * 0.22);
+      } else if (item.kind === 'sofa') {
+        ctx.fillStyle = 'rgba(255,255,255,0.22)';
+        ctx.fillRect(-wPx * 0.46, -dPx * 0.42, wPx * 0.92, dPx * 0.26);
+      } else if (item.kind === 'car') {
+        ctx.fillStyle = 'rgba(186,230,253,0.75)';
+        ctx.fillRect(-wPx * 0.4, -dPx * 0.16, wPx * 0.8, dPx * 0.36);
+      }
+    }
+
+    if (this.scale >= 34 && item.kind !== 'chair' && item.kind !== 'plant') {
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '600 9px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      const tag = item.kind.toUpperCase();
+      const tw = ctx.measureText(tag).width;
+      ctx.fillRect(-tw / 2 - 2, -6, tw + 4, 12);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillText(tag, 0, 0);
+    }
+
+    ctx.restore();
+  }
+
+  drawToolPreview(ctx) {
+    if (!this.hoverWorld) return;
+
+    if (this.tool === 'wall' && this.wallChainStart) {
+      const a = this.worldToScreen(this.wallChainStart.x, this.wallChainStart.y);
+      const b = this.worldToScreen(this.hoverWorld.x, this.hoverWorld.y);
+      const len = Math.hypot(
+        this.hoverWorld.x - this.wallChainStart.x,
+        this.hoverWorld.y - this.wallChainStart.y
+      );
+      ctx.save();
+      ctx.strokeStyle = '#0284c7';
+      ctx.setLineDash([7, 5]);
+      ctx.lineWidth = Math.max(4, 0.15 * this.scale);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#0284c7';
+      ctx.font = '700 12px system-ui, sans-serif';
+      ctx.fillText(`${len.toFixed(2)} m`, (a.x + b.x) / 2 + 8, (a.y + b.y) / 2 - 10);
+      ctx.restore();
+    } else if (this.tool === 'room' && this.roomDragStart) {
+      const a = this.worldToScreen(this.roomDragStart.x, this.roomDragStart.y);
+      const b = this.worldToScreen(this.hoverWorld.x, this.hoverWorld.y);
+      const rw = Math.abs(this.hoverWorld.x - this.roomDragStart.x);
+      const rh = Math.abs(this.hoverWorld.y - this.roomDragStart.y);
+      ctx.save();
+      ctx.fillStyle = 'rgba(14, 165, 233, 0.18)';
+      ctx.fillRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+      ctx.strokeStyle = '#0284c7';
+      ctx.setLineDash([6, 4]);
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '700 12px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${rw.toFixed(1)} × ${rh.toFixed(1)} m (${(rw * rh).toFixed(1)} m²)`, (a.x + b.x) / 2, (a.y + b.y) / 2);
+      ctx.restore();
+    } else if (['door', 'double-door', 'sliding-door', 'window'].includes(this.tool) && this.hoverWall) {
+      const sc = this.worldToScreen(this.hoverWall.cx, this.hoverWall.cy);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(sc.x, sc.y, 10, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(14, 165, 233, 0.35)';
+      ctx.fill();
+      ctx.strokeStyle = '#0284c7';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    } else if (this.tool === 'furniture') {
+      const spec = FURNITURE_CATALOG.find((c) => c.kind === this.furnitureKind) || FURNITURE_CATALOG[0];
+      const sc = this.worldToScreen(this.hoverWorld.x, this.hoverWorld.y);
+      ctx.save();
+      ctx.globalAlpha = 0.45;
+      ctx.fillStyle = spec.color;
+      ctx.fillRect(
+        sc.x - (spec.width * this.scale) / 2,
+        sc.y - (spec.depth * this.scale) / 2,
+        spec.width * this.scale,
+        spec.depth * this.scale
+      );
+      ctx.restore();
+    }
+  }
+
+  drawScaleBar(ctx, w, h) {
+    const barMeters = this.scale >= 60 ? 1 : this.scale >= 30 ? 2 : 5;
+    const barPx = barMeters * this.scale;
+    const x = 14;
+    const y = h - 18;
+    ctx.save();
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 5);
+    ctx.lineTo(x, y);
+    ctx.lineTo(x + barPx, y);
+    ctx.lineTo(x + barPx, y - 5);
+    ctx.stroke();
+    ctx.font = '600 10px system-ui, sans-serif';
+    ctx.fillStyle = '#334155';
+    ctx.fillText(`${barMeters} m`, x + barPx / 2 - 10, y - 7);
+    ctx.restore();
+  }
+
+  destroy() {
+    if (this.rafId) cancelAnimationFrame(this.rafId);
+    this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+    this.canvas.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('pointercancel', this.onPointerUp);
+    this.canvas.removeEventListener('dblclick', this.onDoubleClick);
+    this.canvas.removeEventListener('wheel', this.onWheel);
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+  }
+}

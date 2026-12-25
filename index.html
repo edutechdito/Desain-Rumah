@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>DenahKita 3D — Desain Rumah 2D, 3D &amp; Berjalan</title>
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="stylesheet" href="./css/styles.css" />
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <!-- HEADER / BAR ATAS -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="./icons/icon.svg" alt="DenahKita 3D" class="brand-icon" />
+        <div class="brand-text">
+          <span class="brand-name">DenahKita 3D</span>
+          <span class="brand-sub" id="projectNameLabel">Rumah Minimalis 2 Lantai</span>
+        </div>
+      </div>
+
+      <nav class="mode-switch" role="tablist" aria-label="Mode tampilan">
+        <button class="mode-btn active" data-mode="2d" role="tab">
+          <span class="mode-dot"></span>2D Denah
+        </button>
+        <button class="mode-btn" data-mode="3d" role="tab">
+          <span class="mode-dot"></span>3D Model
+        </button>
+        <button class="mode-btn mode-walk" data-mode="walk" role="tab">
+          <span class="mode-dot"></span>Berjalan
+        </button>
+      </nav>
+
+      <div class="top-actions">
+        <button class="icon-btn" id="undoBtn" title="Urungkan (Ctrl+Z)" aria-label="Urungkan">↶</button>
+        <button class="icon-btn" id="redoBtn" title="Ulangi (Ctrl+Y)" aria-label="Ulangi">↷</button>
+        <button class="icon-btn menu-btn" id="menuBtn" title="Menu Proyek" aria-label="Menu Proyek">☰</button>
+      </div>
+    </header>
+
+    <!-- AREA UTAMA -->
+    <main class="workspace">
+      <!-- ==================== VIEW 2D ==================== -->
+      <section id="view2d" class="view-pane active">
+        <aside class="toolbar-2d" id="toolbar2d" aria-label="Alat gambar 2D">
+          <div class="floor-tabs-2d" title="Pilih lantai yang sedang digambar (maks. 2 lantai)">
+            <button class="floor-tab active" data-edit-floor="1">Lt 1</button>
+            <button class="floor-tab" data-edit-floor="2">Lt 2</button>
+          </div>
+
+          <div class="tool-divider"></div>
+
+          <button class="tool-btn active" data-tool="select" title="Pilih &amp; geser objek">
+            <span class="t-ico">↖</span><span class="t-lbl">Pilih</span>
+          </button>
+          <button class="tool-btn" data-tool="wall" title="Gambar dinding berantai">
+            <span class="t-ico">╱</span><span class="t-lbl">Dinding</span>
+          </button>
+          <button class="tool-btn" data-tool="room" title="Buat kotak ruangan cepat">
+            <span class="t-ico">▭</span><span class="t-lbl">Ruang</span>
+          </button>
+          <button class="tool-btn" data-tool="door" title="Pasang pintu tunggal di dinding">
+            <span class="t-ico">🚪</span><span class="t-lbl">Pintu</span>
+          </button>
+          <button class="tool-btn" data-tool="double-door" title="Pasang pintu ganda utama">
+            <span class="t-ico">⛩</span><span class="t-lbl">Pintu 2</span>
+          </button>
+          <button class="tool-btn" data-tool="sliding-door" title="Pasang pintu geser kaca">
+            <span class="t-ico">⇄</span><span class="t-lbl">Geser</span>
+          </button>
+          <button class="tool-btn" data-tool="window" title="Pasang jendela di dinding">
+            <span class="t-ico">⊞</span><span class="t-lbl">Jendela</span>
+          </button>
+          <button class="tool-btn" data-tool="stair" title="Letakkan tangga penghubung Lt 1 → Lt 2">
+            <span class="t-ico">🪜</span><span class="t-lbl">Tangga</span>
+          </button>
+          <button class="tool-btn" data-tool="furniture" title="Tambah furnitur">
+            <span class="t-ico">🛋</span><span class="t-lbl">Furnitur</span>
+          </button>
+          <button class="tool-btn" data-tool="pan" title="Geser layar denah">
+            <span class="t-ico">✋</span><span class="t-lbl">Geser</span>
+          </button>
+          <button class="tool-btn danger" data-tool="delete" title="Hapus objek">
+            <span class="t-ico">🗑</span><span class="t-lbl">Hapus</span>
+          </button>
+        </aside>
+
+        <!-- Sub-bar pilih jenis furnitur -->
+        <div class="furniture-picker hidden" id="furniturePicker">
+          <div class="fp-header">Pilih Furnitur:</div>
+          <div class="fp-list" id="furnitureList"></div>
+        </div>
+
+        <div class="canvas-wrap-2d">
+          <canvas id="canvas2d"></canvas>
+
+          <div class="chip-top-left" id="hint2d">
+            Mode Pilih — ketuk objek untuk ubah properti, seret titik sudut untuk ubah dinding
+          </div>
+
+          <div class="stats-badge" id="statsBadge">
+            Luas: 0 m² • 2 Lantai
+          </div>
+
+          <div class="zoom-controls">
+            <button id="zoomInBtn" title="Perbesar">+</button>
+            <button id="zoomOutBtn" title="Perkecil">−</button>
+            <button id="fitBtn" title="Tampilkan seluruh denah">⤢</button>
+          </div>
+        </div>
+
+        <!-- Panel Properti Objek Terpilih -->
+        <aside class="inspector hidden" id="inspector">
+          <div class="inspector-head">
+            <h3 id="inspectorTitle">Properti</h3>
+            <button class="icon-btn sm" id="closeInspectorBtn" aria-label="Tutup">✕</button>
+          </div>
+          <div id="inspectorBody" class="inspector-body"></div>
+        </aside>
+      </section>
+
+      <!-- ==================== VIEW 3D & WALKTHROUGH ==================== -->
+      <section id="view3d" class="view-pane">
+        <div id="container3d" class="container-3d"></div>
+
+        <!-- Overlay Kontrol Mode 3D Orbit -->
+        <div id="hud3d" class="hud-3d">
+          <div class="hint-3d">
+            Seret untuk putar • Scroll/Cubit untuk zoom • Klik pintu untuk buka/tutup
+          </div>
+
+          <div class="bar-3d">
+            <div class="seg-group" aria-label="Filter lantai">
+              <button class="pill-btn active" data-show-floor="all">Semua</button>
+              <button class="pill-btn" data-show-floor="1">Lt 1</button>
+              <button class="pill-btn" data-show-floor="2">Lt 2</button>
+            </div>
+
+            <div class="seg-group" aria-label="Atap">
+              <button class="pill-btn active" id="toggleRoofBtn">Atap</button>
+              <select id="roofStyleSelect" class="mini-select" aria-label="Model atap">
+                <option value="hip">Limas</option>
+                <option value="gable">Pelana</option>
+                <option value="flat">Dak</option>
+                <option value="none">Tanpa</option>
+              </select>
+            </div>
+
+            <div class="seg-group" aria-label="Pencahayaan">
+              <button class="pill-btn active" data-light="day" title="Siang">☀️</button>
+              <button class="pill-btn" data-light="evening" title="Sore">🌅</button>
+              <button class="pill-btn" data-light="night" title="Malam">🌙</button>
+            </div>
+
+            <button class="pill-btn" id="resetCam3dBtn" title="Reset kamera">⟳</button>
+            <button class="cta-walk-btn" id="startWalkBtn">🚶 Jalan-jalan</button>
+          </div>
+        </div>
+
+        <!-- Overlay Mode Berjalan (First-Person) -->
+        <div id="hudWalk" class="hud-walk hidden">
+          <div class="walk-top-left">
+            <button class="walk-pill primary" id="exitWalkBtn">← 3D</button>
+            <div class="walk-floor-switch">
+              <button class="walk-pill active" id="walkF1Btn">Lt 1</button>
+              <button class="walk-pill" id="walkF2Btn">Lt 2</button>
+            </div>
+            <button class="walk-pill desktop-only" id="lockMouseBtn" title="Kunci kursor mouse untuk putar pandangan">🖱 Kunci Mouse</button>
+          </div>
+
+          <div class="walk-top-right">
+            <span class="walk-floor-badge" id="walkFloorLabel">Lantai 1</span>
+            <canvas id="minimapCanvas" width="112" height="112" class="minimap"></canvas>
+          </div>
+
+          <div class="crosshair" aria-hidden="true"></div>
+
+          <!-- Tombol Buka/Tutup Pintu muncul saat dekat pintu -->
+          <button id="walkDoorBtn" class="walk-door-btn hidden">
+            🚪 <span id="walkDoorLabel">Buka Pintu (E)</span>
+          </button>
+
+          <!-- Petunjuk keyboard laptop -->
+          <div class="walk-hint desktop-only">
+            WASD / Panah: Jalan • Shift: Cepat • Seret mouse / Kunci Mouse: Lihat sekitar • E: Buka pintu • Naik tangga ke Lt 2
+          </div>
+
+          <!-- Virtual Joystick untuk HP Android / Layar Sentuh -->
+          <div class="joystick-zone" id="joystickBase" aria-label="Joystick gerak">
+            <div class="joystick-ring"></div>
+            <div class="joystick-knob" id="joystickKnob"></div>
+          </div>
+
+          <div class="look-hint mobile-only">
+            Geser layar kanan untuk melihat sekitar
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- MODAL MENU PROYEK / GITHUB -->
+    <div class="modal-backdrop hidden" id="menuModal">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2>Proyek &amp; Pengaturan</h2>
+          <button class="icon-btn sm" id="closeMenuBtn" aria-label="Tutup">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="field-group">
+            <label for="projectNameInput">Nama Proyek</label>
+            <input id="projectNameInput" type="text" placeholder="Contoh: Rumah Idaman" />
+          </div>
+
+          <div class="field-group">
+            <label>Pilih Template Siap Pakai</label>
+            <div class="template-grid" id="templateList"></div>
+          </div>
+
+          <div class="field-row">
+            <div class="field-group">
+              <label for="wallHeightInput">Tinggi Dinding (m)</label>
+              <input id="wallHeightInput" type="number" step="0.1" min="2.4" max="4.5" />
+            </div>
+            <div class="field-group">
+              <label for="roofColorInput">Warna Atap</label>
+              <input id="roofColorInput" type="color" />
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label>Simpan &amp; Bagikan</label>
+            <div class="action-grid">
+              <button class="btn-secondary" id="exportJsonBtn">⬇ Unduh JSON</button>
+              <label class="btn-secondary file-btn">
+                ⬆ Buka JSON
+                <input type="file" id="importJsonInput" accept=".json,application/json" hidden />
+              </label>
+              <button class="btn-secondary" id="screenshotBtn">📷 Simpan Gambar</button>
+              <button class="btn-secondary danger-outline" id="resetAutoSaveBtn">↺ Reset Demo</button>
+            </div>
+          </div>
+
+          <p class="modal-note">
+            Proyek tersimpan otomatis di perangkat ini (localStorage). Gunakan <strong>Unduh JSON</strong> untuk backup atau simpan ke repositori GitHub Anda.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- TOAST NOTIFIKASI -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- PESAN ERROR JIKA THREE.JS GAGAL DIMUAT (OFFLINE) -->
+    <div id="cdnErrorBanner" class="cdn-error hidden">
+      <strong>Koneksi Internet Diperlukan untuk Mode 3D:</strong>
+      Pustaka Three.js gagal dimuat dari CDN. Pastikan perangkat terhubung ke internet lalu muat ulang halaman.
+    </div>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
