@@ -51,7 +51,12 @@ export const FURNITURE_CATALOG = [
   { kind: 'shower', category: 'km', label: 'Shower Kaca', width: 1.0, depth: 1.0, height: 2.1, color: '#bae6fd' },
   { kind: 'bathtub', category: 'km', label: 'Bathtub', width: 0.82, depth: 1.65, height: 0.58, color: '#f8fafc' },
 
-  // Eksterior & Garasi
+  // Eksterior, Pagar, Kanopi & Garasi
+  { kind: 'fence', category: 'luar', label: 'Pagar Besi', width: 3.0, depth: 0.14, height: 1.45, color: '#1e293b' },
+  { kind: 'gate', category: 'luar', label: 'Pintu Pagar', width: 3.2, depth: 0.18, height: 1.55, color: '#475569' },
+  { kind: 'fence-wall', category: 'luar', label: 'Dinding Pagar', width: 3.0, depth: 0.22, height: 1.65, color: '#e2e8f0' },
+  { kind: 'canopy', category: 'luar', label: 'Kanopi Luar', width: 3.6, depth: 3.2, height: 2.85, color: '#334155' },
+  { kind: 'tiered-canopy', category: 'luar', label: 'Kanopi Bertingkat', width: 4.0, depth: 3.8, height: 3.4, color: '#1e293b' },
   { kind: 'plant', category: 'luar', label: 'Tanaman Pot', width: 0.55, depth: 0.55, height: 1.25, color: '#2f855a' },
   { kind: 'bench', category: 'luar', label: 'Bangku Taman', width: 1.5, depth: 0.52, height: 0.8, color: '#8c5a32' },
   { kind: 'motorcycle', category: 'luar', label: 'Sepeda Motor', width: 0.72, depth: 1.9, height: 1.1, color: '#dc2626' },
@@ -90,6 +95,7 @@ export function createEmptyProject(name = 'Rumah Baru', maxFloors = 1) {
     name,
     maxFloors: maxFloors === 2 ? 2 : 1,
     wallHeight: DEFAULT_WALL_HEIGHT,
+    floor2Height: 3.0,
     slabThickness: SLAB_THICKNESS,
     roofStyle: 'hip', // 'hip' | 'gable' | 'flat' | 'none'
     roofColor: '#5c3a2e',
@@ -444,11 +450,95 @@ export function copyFloor1OutlineToFloor2(project) {
       a: na,
       b: nb,
       thickness: w.thickness,
-      height: w.height,
+      height: project.floor2Height || 3.0,
       color: w.color,
     });
   }
   pruneOrphanNodes(f2);
+}
+
+export function getFloorBoundsByNum(project, floorNum) {
+  const fl = getFloor(project, floorNum);
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const n of fl.nodes) {
+    minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x);
+    minY = Math.min(minY, n.y); maxY = Math.max(maxY, n.y);
+  }
+  for (const r of fl.rooms) {
+    for (const p of r.points) {
+      minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+      minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+    }
+  }
+  if (!isFinite(minX)) return null;
+  return {
+    minX,
+    maxX,
+    minY,
+    maxY,
+    width: Math.max(0.5, maxX - minX),
+    depth: Math.max(0.5, maxY - minY),
+    cx: (minX + maxX) / 2,
+    cy: (minY + maxY) / 2,
+  };
+}
+
+export function applyFloor2Size(project, targetWidth, targetDepth, targetHeight) {
+  const w = Math.max(2, Math.min(24, Number(targetWidth) || 6));
+  const d = Math.max(2, Math.min(24, Number(targetDepth) || 6));
+  const h = Math.max(2.2, Math.min(4.8, Number(targetHeight) || 3.0));
+  project.maxFloors = 2;
+  project.floor2Height = roundCoord(h);
+
+  const f2 = getFloor(project, 2);
+  const f2Bounds = getFloorBoundsByNum(project, 2);
+
+  if (!f2Bounds) {
+    // Jika lantai 2 kosong, buat ruangan kotak siap edit tepat di atas pusat lantai 1
+    const f1Bounds = getFloorBoundsByNum(project, 1) || { cx: 4, cy: 4 };
+    addRoomBox(f2, f1Bounds.cx - w / 2, f1Bounds.cy - d / 2, f1Bounds.cx + w / 2, f1Bounds.cy + d / 2, {
+      name: 'Ruang Lantai 2',
+      height: project.floor2Height,
+      floorMaterial: 'wood',
+      floorColor: '#c49a6c',
+    });
+    return 'created';
+  }
+
+  // Skala seluruh titik, ruangan, dan furnitur Lantai 2 secara proporsional dari titik tengah
+  const sx = w / f2Bounds.width;
+  const sy = d / f2Bounds.depth;
+  const cx = f2Bounds.cx;
+  const cy = f2Bounds.cy;
+
+  for (const n of f2.nodes) {
+    n.x = roundCoord(cx + (n.x - cx) * sx);
+    n.y = roundCoord(cy + (n.y - cy) * sy);
+  }
+  for (const r of f2.rooms) {
+    for (const p of r.points) {
+      p.x = roundCoord(cx + (p.x - cx) * sx);
+      p.y = roundCoord(cy + (p.y - cy) * sy);
+    }
+  }
+  for (const f of f2.furniture) {
+    f.x = roundCoord(cx + (f.x - cx) * sx);
+    f.y = roundCoord(cy + (f.y - cy) * sy);
+  }
+  for (const wall of f2.walls) {
+    // Jangan ubah tinggi railing balkon pendek (< 1.5m)
+    if ((wall.height || h) >= 1.5) wall.height = project.floor2Height;
+  }
+  return 'resized';
+}
+
+export function setFloor2WallHeight(project, height) {
+  const h = Math.max(2.2, Math.min(4.8, Number(height) || 3.0));
+  project.floor2Height = roundCoord(h);
+  const f2 = getFloor(project, 2);
+  for (const wall of f2.walls) {
+    if ((wall.height || h) >= 1.5) wall.height = project.floor2Height;
+  }
 }
 
 // Menghasilkan daftar segmen padat (solid) untuk collision mode berjalan
@@ -533,6 +623,7 @@ export function validateProject(data) {
   if (!data || typeof data !== 'object' || !data.floors) return null;
   const project = createEmptyProject(data.name || 'Proyek Impor');
   project.wallHeight = Number(data.wallHeight) > 2 ? Number(data.wallHeight) : DEFAULT_WALL_HEIGHT;
+  project.floor2Height = Number(data.floor2Height) >= 2.2 ? Number(data.floor2Height) : 3.0;
   project.slabThickness = Number(data.slabThickness) > 0.05 ? Number(data.slabThickness) : SLAB_THICKNESS;
   project.roofStyle = ['hip', 'gable', 'flat', 'none'].includes(data.roofStyle) ? data.roofStyle : 'hip';
   project.roofColor = typeof data.roofColor === 'string' ? data.roofColor : '#5c3a2e';

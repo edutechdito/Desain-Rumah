@@ -1192,6 +1192,34 @@ export class Editor2D {
         ctx.beginPath();
         ctx.ellipse(0, dPx * 0.1, wPx * 0.38, dPx * 0.32, 0, 0, Math.PI * 2);
         ctx.fill();
+      } else if (item.kind === 'fence' || item.kind === 'gate') {
+        const ticks = Math.max(4, Math.floor(wPx / 10));
+        ctx.strokeStyle = item.kind === 'gate' ? '#f59e0b' : '#f8fafc';
+        ctx.lineWidth = 1.4;
+        for (let i = 1; i < ticks; i++) {
+          const tx = -wPx / 2 + (wPx * i) / ticks;
+          ctx.beginPath();
+          ctx.moveTo(tx, -dPx / 2);
+          ctx.lineTo(tx, dPx / 2);
+          ctx.stroke();
+        }
+      } else if (item.kind === 'fence-wall') {
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(-wPx / 2, -dPx / 2 - 2, 8, dPx + 4);
+        ctx.fillRect(wPx / 2 - 8, -dPx / 2 - 2, 8, dPx + 4);
+      } else if (item.kind === 'canopy' || item.kind === 'tiered-canopy') {
+        ctx.fillStyle = 'rgba(186, 230, 253, 0.35)';
+        ctx.fillRect(-wPx / 2, -dPx / 2, wPx, dPx);
+        ctx.strokeStyle = '#0284c7';
+        ctx.setLineDash([5, 4]);
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(-wPx / 2, -dPx / 2, wPx, dPx);
+        ctx.setLineDash([]);
+        if (item.kind === 'tiered-canopy') {
+          ctx.strokeStyle = '#0f172a';
+          ctx.lineWidth = 1.4;
+          ctx.strokeRect(-wPx * 0.38, -dPx * 0.35, wPx * 0.76, dPx * 0.7);
+        }
       }
     }
 

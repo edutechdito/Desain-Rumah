@@ -5,6 +5,9 @@ import {
   getBuildingStats,
   validateProject,
   copyFloor1OutlineToFloor2,
+  getFloorBoundsByNum,
+  applyFloor2Size,
+  setFloor2WallHeight,
   FURNITURE_CATALOG,
   FURNITURE_CATEGORIES,
   ROOM_MATERIALS,
@@ -64,7 +67,13 @@ const el = {
   closeMenuBtn: document.getElementById('closeMenuBtn'),
   projectNameInput: document.getElementById('projectNameInput'),
   wallHeightInput: document.getElementById('wallHeightInput'),
+  modalF2HeightInput: document.getElementById('modalF2HeightInput'),
   roofColorInput: document.getElementById('roofColorInput'),
+  f2SizeBar: document.getElementById('f2SizeBar'),
+  f2WidthInput: document.getElementById('f2WidthInput'),
+  f2DepthInput: document.getElementById('f2DepthInput'),
+  f2HeightInput: document.getElementById('f2HeightInput'),
+  applyF2SizeBtn: document.getElementById('applyF2SizeBtn'),
   roofStyleSelect: document.getElementById('roofStyleSelect'),
   toggleRoofBtn: document.getElementById('toggleRoofBtn'),
   resetCam3dBtn: document.getElementById('resetCam3dBtn'),
@@ -149,6 +158,17 @@ function refreshStatsAndLabels() {
   const f1 = getFloor(project, 1);
   const showCopyF1 = maxF === 2 && project.activeFloor === 2 && f2.walls.length === 0 && f1.walls.length > 0;
   el.copyF1Btn.classList.toggle('hidden', !showCopyF1);
+
+  const showF2Size = maxF === 2 && project.activeFloor === 2;
+  el.f2SizeBar.classList.toggle('hidden', !showF2Size);
+  if (showF2Size) {
+    const b2 = getFloorBoundsByNum(project, 2) || getFloorBoundsByNum(project, 1);
+    if (b2) {
+      el.f2WidthInput.value = b2.width.toFixed(1);
+      el.f2DepthInput.value = b2.depth.toFixed(1);
+    }
+    el.f2HeightInput.value = (project.floor2Height || 3.0).toFixed(1);
+  }
 
   document.querySelectorAll('.floor-tab').forEach((btn) => {
     btn.classList.toggle('active', Number(btn.dataset.editFloor) === project.activeFloor);
@@ -515,10 +535,31 @@ function renderInspector(sel) {
     rotR.className = 'btn-secondary';
     rotR.textContent = '↻ 45°';
     rotR.addEventListener('click', () => editor2d.rotateSelected(Math.PI / 4));
-    rotRow.append(rotL, rotR);
+    const rot90 = document.createElement('button');
+    rot90.className = 'btn-secondary';
+    rot90.textContent = '↻ 90°';
+    rot90.addEventListener('click', () => editor2d.rotateSelected(Math.PI / 2));
+    rotRow.append(rotL, rotR, rot90);
 
     el.inspectorBody.append(
       rotRow,
+      makeInputField('Lebar (m)', 'number', item.width, (val) => {
+        item.width = Math.max(0.25, Math.min(20, Number(val) || 1));
+        editor2d.markDirty();
+        if (viewer3d) viewer3d.rebuild();
+        scheduleSave();
+      }, { step: '0.1', min: '0.25', max: '20' }),
+      makeInputField('Panjang / Tebal (m)', 'number', item.depth, (val) => {
+        item.depth = Math.max(0.1, Math.min(20, Number(val) || 1));
+        editor2d.markDirty();
+        if (viewer3d) viewer3d.rebuild();
+        scheduleSave();
+      }, { step: '0.1', min: '0.1', max: '20' }),
+      makeInputField('Tinggi (m)', 'number', item.height, (val) => {
+        item.height = Math.max(0.05, Math.min(6, Number(val) || 1));
+        if (viewer3d) viewer3d.rebuild();
+        scheduleSave();
+      }, { step: '0.1', min: '0.05', max: '6' }),
       makeInputField('Warna', 'color', item.color || '#64748b', (val) => {
         item.color = val;
         editor2d.markDirty();
@@ -599,6 +640,25 @@ el.copyF1Btn.addEventListener('click', () => {
   refreshStatsAndLabels();
   scheduleSave();
   showToast('Dinding Lantai 1 disalin ke Lantai 2');
+});
+
+el.applyF2SizeBtn.addEventListener('click', () => {
+  pushUndo();
+  const res = applyFloor2Size(
+    project,
+    el.f2WidthInput.value,
+    el.f2DepthInput.value,
+    el.f2HeightInput.value
+  );
+  editor2d.markDirty();
+  if (viewer3d) viewer3d.rebuild();
+  refreshStatsAndLabels();
+  scheduleSave();
+  showToast(
+    res === 'created'
+      ? `Lantai 2 dibuat (${el.f2WidthInput.value}×${el.f2DepthInput.value}m, tinggi ${el.f2HeightInput.value}m)`
+      : `Ukuran & tinggi Lantai 2 diperbarui`
+  );
 });
 
 document.querySelectorAll('.floor-tab').forEach((btn) => {
@@ -695,6 +755,7 @@ el.exitWalkBtn.addEventListener('click', () => switchMode('3d'));
 el.menuBtn.addEventListener('click', () => {
   el.projectNameInput.value = project.name || '';
   el.wallHeightInput.value = project.wallHeight || 3.2;
+  el.modalF2HeightInput.value = project.floor2Height || 3.0;
   el.roofColorInput.value = project.roofColor || '#543c32';
   el.menuModal.classList.remove('hidden');
 });
@@ -712,6 +773,14 @@ el.wallHeightInput.addEventListener('change', () => {
   project.wallHeight = Math.max(2.4, Math.min(4.5, Number(el.wallHeightInput.value) || 3.2));
   if (viewer3d) viewer3d.rebuild();
   scheduleSave();
+});
+el.modalF2HeightInput.addEventListener('change', () => {
+  pushUndo();
+  setFloor2WallHeight(project, el.modalF2HeightInput.value);
+  if (viewer3d) viewer3d.rebuild();
+  refreshStatsAndLabels();
+  scheduleSave();
+  showToast(`Tinggi Lantai 2 diatur ke ${project.floor2Height.toFixed(1)} m`);
 });
 el.roofColorInput.addEventListener('input', () => {
   project.roofColor = el.roofColorInput.value;

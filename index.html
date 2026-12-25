@@ -121,6 +121,15 @@
             📋 Salin Dinding dari Lt 1
           </button>
 
+          <!-- Panel atur ukuran & tinggi Lantai 2 (muncul saat mode 2 Lt + tab Lt 2) -->
+          <div class="f2-size-bar hidden" id="f2SizeBar">
+            <span class="f2-title">Ukuran Lt 2:</span>
+            <label>L <input type="number" id="f2WidthInput" step="0.5" min="2" max="24" value="7.5" />m</label>
+            <label>P <input type="number" id="f2DepthInput" step="0.5" min="2" max="24" value="6" />m</label>
+            <label>T <input type="number" id="f2HeightInput" step="0.1" min="2.2" max="4.8" value="3.0" />m</label>
+            <button type="button" id="applyF2SizeBtn">Terapkan</button>
+          </div>
+
           <div class="stats-badge" id="statsBadge">
             Luas: 0 m² • 2 Lantai
           </div>
@@ -249,13 +258,18 @@
 
           <div class="field-row">
             <div class="field-group">
-              <label for="wallHeightInput">Tinggi Dinding (m)</label>
+              <label for="wallHeightInput">Tinggi Lt 1 (m)</label>
               <input id="wallHeightInput" type="number" step="0.1" min="2.4" max="4.5" />
             </div>
             <div class="field-group">
-              <label for="roofColorInput">Warna Atap</label>
-              <input id="roofColorInput" type="color" />
+              <label for="modalF2HeightInput">Tinggi Lt 2 (m)</label>
+              <input id="modalF2HeightInput" type="number" step="0.1" min="2.2" max="4.8" />
             </div>
+          </div>
+
+          <div class="field-group">
+            <label for="roofColorInput">Warna Atap</label>
+            <input id="roofColorInput" type="color" />
           </div>
 
           <div class="field-group">

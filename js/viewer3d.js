@@ -500,7 +500,10 @@ export class Viewer3D {
       const floor = getFloor(this.project, fNum);
       const baseY = getFloorElevation(this.project, fNum);
       const slab = this.project.slabThickness || SLAB_THICKNESS;
-      const defaultWallH = this.project.wallHeight || DEFAULT_WALL_HEIGHT;
+      const defaultWallH =
+        fNum === 2
+          ? this.project.floor2Height || this.project.wallHeight || DEFAULT_WALL_HEIGHT
+          : this.project.wallHeight || DEFAULT_WALL_HEIGHT;
 
       // 1. Lantai / Slab ruangan (dengan lubang tangga otomatis di Lantai 2)
       for (const room of floor.rooms) {
@@ -562,7 +565,11 @@ export class Viewer3D {
       const topFloorNum = has2 ? 2 : 1;
       const topFloor = getFloor(this.project, topFloorNum);
       if (topFloor.walls.length > 0 || topFloor.rooms.length > 0) {
-        const roofY = getFloorElevation(this.project, topFloorNum) + (this.project.wallHeight || DEFAULT_WALL_HEIGHT);
+        const topH =
+          topFloorNum === 2
+            ? this.project.floor2Height || this.project.wallHeight || DEFAULT_WALL_HEIGHT
+            : this.project.wallHeight || DEFAULT_WALL_HEIGHT;
+        const roofY = getFloorElevation(this.project, topFloorNum) + topH;
         const roof = this.buildRoof(topFloor, roofY);
         if (roof) this.houseGroup.add(roof);
       }
@@ -1692,6 +1699,223 @@ export class Viewer3D {
       const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.15, 0.08, 12), new THREE.MeshStandardMaterial({ color: '#0f172a' }));
       cap.position.y = h * 0.99;
       g.add(cap);
+    } else if (item.kind === 'fence') {
+      // Pagar besi minimalis (tiang ujung, rel atas/bawah, kisi vertikal rapat, plint bawah)
+      const metalMat = new THREE.MeshStandardMaterial({ color: item.color || '#1e293b', metalness: 0.58, roughness: 0.36 });
+      const plinth = new THREE.Mesh(
+        new THREE.BoxGeometry(w, 0.16, Math.max(0.16, d + 0.04)),
+        new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.88 })
+      );
+      plinth.position.y = 0.08;
+      plinth.castShadow = true;
+      plinth.receiveShadow = true;
+      g.add(plinth);
+      for (const s of [-1, 1]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, h, Math.max(0.1, d)), metalMat);
+        post.position.set(s * (w / 2 - 0.05), h / 2, 0);
+        post.castShadow = true;
+        g.add(post);
+      }
+      for (const ry of [0.24, h - 0.08]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(w - 0.08, 0.05, 0.05), metalMat);
+        rail.position.set(0, ry, 0);
+        g.add(rail);
+      }
+      const barCount = Math.max(4, Math.floor((w - 0.2) / 0.14));
+      for (let i = 0; i <= barCount; i++) {
+        const bx = -(w / 2 - 0.16) + ((w - 0.32) * i) / Math.max(1, barCount);
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.032, h - 0.24, 0.032), metalMat);
+        bar.position.set(bx, 0.16 + (h - 0.24) / 2, 0);
+        bar.castShadow = true;
+        g.add(bar);
+      }
+    } else if (item.kind === 'gate') {
+      // Pintu pagar geser kombinasi pilar batu + bilah kayu horizontal + rangka besi
+      const pillarMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.86 });
+      const steelMat = new THREE.MeshStandardMaterial({ color: item.color || '#334155', metalness: 0.62, roughness: 0.34 });
+      const slatMat = new THREE.MeshStandardMaterial({ color: '#8c5a32', roughness: 0.62 });
+      const pH = h + 0.18;
+      for (const s of [-1, 1]) {
+        const pil = new THREE.Mesh(new THREE.BoxGeometry(0.32, pH, 0.32), pillarMat);
+        pil.position.set(s * (w / 2 - 0.16), pH / 2, 0);
+        pil.castShadow = true;
+        pil.receiveShadow = true;
+        g.add(pil);
+        const cap = new THREE.Mesh(
+          new THREE.BoxGeometry(0.38, 0.08, 0.38),
+          new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.7 })
+        );
+        cap.position.set(s * (w / 2 - 0.16), pH + 0.04, 0);
+        g.add(cap);
+      }
+      const gateW = Math.max(0.8, w - 0.64);
+      const track = new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, 0.08), steelMat);
+      track.position.y = 0.02;
+      g.add(track);
+      const frameT = new THREE.Mesh(new THREE.BoxGeometry(gateW, 0.06, 0.06), steelMat);
+      frameT.position.y = h - 0.03;
+      g.add(frameT);
+      const frameB = frameT.clone();
+      frameB.position.y = 0.1;
+      g.add(frameB);
+      for (const s of [-1, 1]) {
+        const frameS = new THREE.Mesh(new THREE.BoxGeometry(0.06, h - 0.06, 0.06), steelMat);
+        frameS.position.set(s * (gateW / 2 - 0.03), h / 2 + 0.04, 0);
+        g.add(frameS);
+      }
+      const slats = Math.max(4, Math.floor((h - 0.22) / 0.17));
+      for (let i = 0; i < slats; i++) {
+        const sy = 0.2 + ((h - 0.34) * i) / Math.max(1, slats - 1);
+        const slat = new THREE.Mesh(new THREE.BoxGeometry(gateW - 0.1, 0.11, 0.035), slatMat);
+        slat.position.set(0, sy, 0);
+        slat.castShadow = true;
+        g.add(slat);
+      }
+    } else if (item.kind === 'fence-wall') {
+      // Dinding pagar tembok lengkap plint batu, pilar kolom & topi tembok
+      const wallMat = new THREE.MeshStandardMaterial({ color: item.color || '#e2e8f0', roughness: 0.9 });
+      const stoneMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.84 });
+      const base = new THREE.Mesh(new THREE.BoxGeometry(w, 0.28, d + 0.04), stoneMat);
+      base.position.y = 0.14;
+      base.castShadow = true;
+      base.receiveShadow = true;
+      g.add(base);
+      const body = new THREE.Mesh(new THREE.BoxGeometry(w, Math.max(0.4, h - 0.36), d), wallMat);
+      body.position.y = 0.28 + Math.max(0.4, h - 0.36) / 2;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      g.add(body);
+      const coping = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, 0.09, d + 0.1), stoneMat);
+      coping.position.y = h - 0.045;
+      coping.castShadow = true;
+      g.add(coping);
+      // Pilar dekoratif di kedua ujung & tengah
+      const pilCount = w >= 4.2 ? 3 : 2;
+      for (let i = 0; i < pilCount; i++) {
+        const px = pilCount === 2 ? (i === 0 ? -w / 2 + 0.14 : w / 2 - 0.14) : -w / 2 + 0.14 + ((w - 0.28) * i) / 2;
+        const pil = new THREE.Mesh(new THREE.BoxGeometry(0.28, h + 0.08, d + 0.1), wallMat);
+        pil.position.set(px, (h + 0.08) / 2, 0);
+        pil.castShadow = true;
+        g.add(pil);
+        const pCap = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.07, d + 0.16), stoneMat);
+        pCap.position.set(px, h + 0.1, 0);
+        g.add(pCap);
+      }
+    } else if (item.kind === 'canopy') {
+      // Kanopi luar modern (tiang baja hollow, balok keliling, kaso, & atap kaca/polikarbonat)
+      const steelMat = new THREE.MeshStandardMaterial({ color: item.color || '#334155', metalness: 0.62, roughness: 0.34 });
+      const sheetMat = new THREE.MeshPhysicalMaterial({
+        color: '#bae6fd',
+        transparent: true,
+        opacity: 0.42,
+        roughness: 0.12,
+        metalness: 0.1,
+        side: THREE.DoubleSide,
+      });
+      const colH = h - 0.1;
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const px = sx * (w / 2 - 0.1);
+          const pz = sz * (d / 2 - 0.1);
+          const ch = sz > 0 ? colH - 0.22 : colH; // sedikit miring ke depan untuk aliran air hujan
+          const col = new THREE.Mesh(new THREE.BoxGeometry(0.1, ch, 0.1), steelMat);
+          col.position.set(px, ch / 2, pz);
+          col.castShadow = true;
+          g.add(col);
+          const plate = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.04, 0.2), steelMat);
+          plate.position.set(px, 0.02, pz);
+          g.add(plate);
+        }
+      }
+      const roofGroup = new THREE.Group();
+      roofGroup.position.set(0, colH - 0.11, 0);
+      roofGroup.rotation.x = Math.atan2(0.22, Math.max(1, d - 0.2));
+      const beamF = new THREE.Mesh(new THREE.BoxGeometry(w, 0.12, 0.09), steelMat);
+      beamF.position.set(0, 0, d / 2 - 0.05);
+      roofGroup.add(beamF);
+      const beamB = beamF.clone();
+      beamB.position.z = -(d / 2 - 0.05);
+      roofGroup.add(beamB);
+      for (const s of [-1, 1]) {
+        const beamS = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.12, d), steelMat);
+        beamS.position.set(s * (w / 2 - 0.05), 0, 0);
+        roofGroup.add(beamS);
+      }
+      const rafterCount = Math.max(3, Math.floor(w / 0.72));
+      for (let i = 1; i < rafterCount; i++) {
+        const rx = -w / 2 + (w * i) / rafterCount;
+        const rafter = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.08, d - 0.08), steelMat);
+        rafter.position.set(rx, 0, 0);
+        roofGroup.add(rafter);
+      }
+      const sheet = new THREE.Mesh(new THREE.BoxGeometry(w + 0.18, 0.035, d + 0.22), sheetMat);
+      sheet.position.y = 0.065;
+      sheet.castShadow = true;
+      roofGroup.add(sheet);
+      g.add(roofGroup);
+    } else if (item.kind === 'tiered-canopy') {
+      // Kanopi bertingkat (2 tier modern) dengan celah ventilasi kisi-kisi udara
+      const steelMat = new THREE.MeshStandardMaterial({ color: item.color || '#1e293b', metalness: 0.65, roughness: 0.32 });
+      const woodMat = new THREE.MeshStandardMaterial({ color: '#8c5a32', roughness: 0.62 });
+      const sheetMat = new THREE.MeshPhysicalMaterial({
+        color: '#e0f2fe',
+        transparent: true,
+        opacity: 0.48,
+        roughness: 0.1,
+        side: THREE.DoubleSide,
+      });
+      const lowH = Math.max(2.15, h - 0.85);
+      const topH = h;
+      // 4 tiang utama (penyangga tingkat bawah)
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const px = sx * (w / 2 - 0.12);
+          const pz = sz * (d / 2 - 0.12);
+          const col = new THREE.Mesh(new THREE.BoxGeometry(0.11, lowH, 0.11), steelMat);
+          col.position.set(px, lowH / 2, pz);
+          col.castShadow = true;
+          g.add(col);
+        }
+      }
+      // Tier 1 (bawah, lebar penuh)
+      const t1 = new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, 0.14, d + 0.2), steelMat);
+      t1.position.set(0, lowH, 0);
+      t1.castShadow = true;
+      g.add(t1);
+      const t1Sheet = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, 0.04, d + 0.12), sheetMat);
+      t1Sheet.position.set(0, lowH + 0.09, 0);
+      g.add(t1Sheet);
+
+      // Penyangga & kisi-kisi ventilasi antara Tier 1 dan Tier 2
+      const t2W = w * 0.78;
+      const t2D = d * 0.72;
+      const gapH = topH - lowH;
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const riser = new THREE.Mesh(new THREE.BoxGeometry(0.08, gapH, 0.08), steelMat);
+          riser.position.set(sx * (t2W / 2 - 0.12), lowH + gapH / 2, sz * (t2D / 2 - 0.12));
+          g.add(riser);
+        }
+      }
+      // Kisi kayu horizontal depan-belakang di celah antar tingkat
+      const louverCount = Math.max(2, Math.floor((gapH - 0.15) / 0.18));
+      for (let i = 0; i < louverCount; i++) {
+        const ly = lowH + 0.18 + ((gapH - 0.3) * i) / Math.max(1, louverCount - 1);
+        for (const sz of [-1, 1]) {
+          const slat = new THREE.Mesh(new THREE.BoxGeometry(t2W - 0.18, 0.06, 0.04), woodMat);
+          slat.position.set(0, ly, sz * (t2D / 2 - 0.08));
+          g.add(slat);
+        }
+      }
+
+      // Tier 2 (atas, sedikit menjorok & modern)
+      const t2Frame = new THREE.Mesh(new THREE.BoxGeometry(t2W + 0.35, 0.14, t2D + 0.35), steelMat);
+      t2Frame.position.set(0, topH, -d * 0.06);
+      t2Frame.castShadow = true;
+      g.add(t2Frame);
+      const t2Sheet = new THREE.Mesh(new THREE.BoxGeometry(t2W + 0.25, 0.045, t2D + 0.25), sheetMat);
+      t2Sheet.position.set(0, topH + 0.09, -d * 0.06);
+      g.add(t2Sheet);
     } else {
       const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mainMat);
       box.position.y = h / 2;
