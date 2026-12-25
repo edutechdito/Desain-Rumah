@@ -7,6 +7,7 @@ import {
   getFloorBounds,
   addWall,
   addRoomBox,
+  addFloorSlab,
   addOpening,
   addFurniture,
   addStair,
@@ -345,7 +346,7 @@ export class Editor2D {
         return;
       }
 
-      if (this.tool === 'room') {
+      if (this.tool === 'room' || this.tool === 'slab') {
         const snapped = this.snapPoint(world.x, world.y);
         this.roomDragStart = { x: snapped.x, y: snapped.y };
         this.hoverWorld = { x: snapped.x, y: snapped.y };
@@ -587,7 +588,7 @@ export class Editor2D {
         return;
       }
 
-      if (this.tool === 'wall' || this.tool === 'room') {
+      if (this.tool === 'wall' || this.tool === 'room' || this.tool === 'slab') {
         const snapped = this.snapPoint(world.x, world.y, this.wallChainStart);
         this.hoverWorld = { x: snapped.x, y: snapped.y };
         this.hoverSnapNode = snapped.node;
@@ -613,22 +614,35 @@ export class Editor2D {
         this.pinchPrevDist = null;
         this.pinchPrevCenter = null;
       }
-      if (this.roomDragStart && this.hoverWorld && this.tool === 'room') {
+      if (this.roomDragStart && this.hoverWorld && (this.tool === 'room' || this.tool === 'slab')) {
         const w = Math.abs(this.hoverWorld.x - this.roomDragStart.x);
         const h = Math.abs(this.hoverWorld.y - this.roomDragStart.y);
-        if (w >= 0.8 && h >= 0.8) {
+        if (w >= 0.6 && h >= 0.6) {
           this.callbacks.onBeforeMutate?.();
-          const room = addRoomBox(
-            getFloor(this.project),
-            this.roomDragStart.x,
-            this.roomDragStart.y,
-            this.hoverWorld.x,
-            this.hoverWorld.y
-          );
+          const room =
+            this.tool === 'slab'
+              ? addFloorSlab(
+                  getFloor(this.project),
+                  this.roomDragStart.x,
+                  this.roomDragStart.y,
+                  this.hoverWorld.x,
+                  this.hoverWorld.y,
+                  { isFloor2: this.project.activeFloor === 2 }
+                )
+              : addRoomBox(
+                  getFloor(this.project),
+                  this.roomDragStart.x,
+                  this.roomDragStart.y,
+                  this.hoverWorld.x,
+                  this.hoverWorld.y
+                );
           if (room) {
             this.selected = { kind: 'room', id: room.id };
             this.callbacks.onSelect?.(this.selected);
             this.callbacks.onMutate?.();
+            if (this.tool === 'slab') {
+              this.callbacks.onToast?.('Lantai/Teras ditambahkan (tanpa dinding)');
+            }
           }
         }
         this.roomDragStart = null;
@@ -914,6 +928,12 @@ export class Editor2D {
       ctx.strokeStyle = '#0284c7';
       ctx.lineWidth = 3;
       ctx.stroke();
+    } else if (room.isTerrace || room.noCeiling) {
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = 'rgba(71, 85, 105, 0.55)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
 
     // Label nama & luas m²
@@ -1037,18 +1057,34 @@ export class Editor2D {
       ctx.beginPath();
       ctx.arc(half, 0, half, swing > 0 ? Math.PI / 2 : Math.PI, swing > 0 ? Math.PI : Math.PI * 1.5);
       ctx.stroke();
+    } else if (op.openMode === 'up') {
+      const swing = op.swing || 1;
+      ctx.strokeStyle = isSelected ? '#0284c7' : '#b45309';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-wPx / 2, swing > 0 ? 0 : -wPx * 0.45, wPx, wPx * 0.45);
+      ctx.font = '700 10px system-ui, sans-serif';
+      ctx.fillStyle = '#b45309';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('▲', 0, swing * wPx * 0.22);
     } else {
       const swing = op.swing || 1;
+      const flip = op.flip || 1;
+      const hingeX = flip === 1 ? -wPx / 2 : wPx / 2;
       ctx.strokeStyle = isSelected ? '#0284c7' : '#b45309';
       ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.moveTo(-wPx / 2, 0);
-      ctx.lineTo(-wPx / 2, swing * wPx);
+      ctx.moveTo(hingeX, 0);
+      ctx.lineTo(hingeX, swing * wPx);
       ctx.stroke();
       ctx.strokeStyle = isSelected ? 'rgba(2,132,199,0.6)' : 'rgba(180,83,9,0.55)';
       ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.arc(-wPx / 2, 0, wPx, swing > 0 ? 0 : -Math.PI / 2, swing > 0 ? Math.PI / 2 : 0);
+      if (flip === 1) {
+        ctx.arc(hingeX, 0, wPx, swing > 0 ? 0 : -Math.PI / 2, swing > 0 ? Math.PI / 2 : 0);
+      } else {
+        ctx.arc(hingeX, 0, wPx, swing > 0 ? Math.PI / 2 : Math.PI, swing > 0 ? Math.PI : Math.PI * 1.5);
+      }
       ctx.stroke();
     }
     ctx.restore();
@@ -1220,6 +1256,66 @@ export class Editor2D {
           ctx.lineWidth = 1.4;
           ctx.strokeRect(-wPx * 0.38, -dPx * 0.35, wPx * 0.76, dPx * 0.7);
         }
+      } else if (item.kind === 'mezzanine') {
+        // Lantai mezzanine putih + garis railing gelap + simbol tangga kiri
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(-wPx / 2, -dPx / 2, wPx, dPx);
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(-wPx / 2, -dPx / 2, wPx, dPx);
+        // Garis tangga depan-kiri
+        const sw = Math.min(wPx * 0.22, 0.9 * this.scale);
+        const stLen = Math.min(dPx * 0.65, 1.8 * this.scale);
+        ctx.fillStyle = 'rgba(100, 116, 139, 0.6)';
+        ctx.fillRect(-wPx / 2 + 2, dPx / 2, sw, stLen);
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1;
+        for (let i = 1; i <= 5; i++) {
+          const sy = dPx / 2 + (stLen * i) / 6;
+          ctx.beginPath();
+          ctx.moveTo(-wPx / 2 + 2, sy);
+          ctx.lineTo(-wPx / 2 + 2 + sw, sy);
+          ctx.stroke();
+        }
+      } else if (item.kind === 'outdoor-lounge') {
+        // Decking kayu hangat + dinding sudut L belakang & kanan + planter box
+        ctx.fillStyle = '#c49a6c';
+        ctx.fillRect(-wPx / 2, -dPx / 2, wPx, dPx);
+        ctx.strokeStyle = '#6b8e6b';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(-wPx / 2, -dPx / 2 + 2);
+        ctx.lineTo(wPx / 2 - 2, -dPx / 2 + 2);
+        ctx.lineTo(wPx / 2 - 2, dPx / 2);
+        ctx.stroke();
+        // Planter pot sudut kanan depan
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(wPx / 2 - 18, dPx / 2 - 18, 14, 14);
+        ctx.fillStyle = '#84cc16';
+        ctx.beginPath();
+        ctx.arc(wPx / 2 - 11, dPx / 2 - 11, 5, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (item.kind === 'roster-wall') {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.2;
+        const cells = Math.max(3, Math.floor(wPx / 12));
+        for (let i = 1; i < cells; i++) {
+          const rx = -wPx / 2 + (wPx * i) / cells;
+          ctx.beginPath();
+          ctx.moveTo(rx, -dPx / 2);
+          ctx.lineTo(rx, dPx / 2);
+          ctx.stroke();
+        }
+      } else if (item.kind === 'ceiling-fan') {
+        ctx.strokeStyle = '#18181b';
+        ctx.lineWidth = 2.5;
+        for (let i = 0; i < 3; i++) {
+          const ang = (i * Math.PI * 2) / 3;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(Math.cos(ang) * (wPx * 0.48), Math.sin(ang) * (wPx * 0.48));
+          ctx.stroke();
+        }
       }
     }
 
@@ -1265,15 +1361,16 @@ export class Editor2D {
       ctx.font = '700 12px system-ui, sans-serif';
       ctx.fillText(`${len.toFixed(2)} m`, (a.x + b.x) / 2 + 8, (a.y + b.y) / 2 - 10);
       ctx.restore();
-    } else if (this.tool === 'room' && this.roomDragStart) {
+    } else if ((this.tool === 'room' || this.tool === 'slab') && this.roomDragStart) {
       const a = this.worldToScreen(this.roomDragStart.x, this.roomDragStart.y);
       const b = this.worldToScreen(this.hoverWorld.x, this.hoverWorld.y);
       const rw = Math.abs(this.hoverWorld.x - this.roomDragStart.x);
       const rh = Math.abs(this.hoverWorld.y - this.roomDragStart.y);
+      const isSlab = this.tool === 'slab';
       ctx.save();
-      ctx.fillStyle = 'rgba(14, 165, 233, 0.18)';
+      ctx.fillStyle = isSlab ? 'rgba(16, 185, 129, 0.2)' : 'rgba(14, 165, 233, 0.18)';
       ctx.fillRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
-      ctx.strokeStyle = '#0284c7';
+      ctx.strokeStyle = isSlab ? '#059669' : '#0284c7';
       ctx.setLineDash([6, 4]);
       ctx.lineWidth = 2.5;
       ctx.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
@@ -1281,7 +1378,11 @@ export class Editor2D {
       ctx.fillStyle = '#0f172a';
       ctx.font = '700 12px system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(`${rw.toFixed(1)} × ${rh.toFixed(1)} m (${(rw * rh).toFixed(1)} m²)`, (a.x + b.x) / 2, (a.y + b.y) / 2);
+      ctx.fillText(
+        `${isSlab ? 'Teras: ' : ''}${rw.toFixed(1)} × ${rh.toFixed(1)} m (${(rw * rh).toFixed(1)} m²)`,
+        (a.x + b.x) / 2,
+        (a.y + b.y) / 2
+      );
       ctx.restore();
     } else if (['door', 'double-door', 'sliding-door', 'window'].includes(this.tool) && this.hoverWall) {
       const sc = this.worldToScreen(this.hoverWall.cx, this.hoverWall.cy);

@@ -8,6 +8,7 @@ import {
   getFloorBoundsByNum,
   applyFloor2Size,
   setFloor2WallHeight,
+  detectClosedRooms,
   FURNITURE_CATALOG,
   FURNITURE_CATEGORIES,
   ROOM_MATERIALS,
@@ -22,6 +23,7 @@ const TOOL_HINTS = {
   select: 'Ketuk objek untuk ubah properti • Seret titik sudut dinding untuk ubah bentuk',
   wall: 'Ketuk titik awal & akhir dinding • Ketuk 2x / Enter untuk selesai',
   room: 'Seret di canvas untuk membuat ruangan persegi lengkap dengan dinding',
+  slab: 'Seret di canvas untuk membuat lantai / teras luar / carport / taman TANPA dinding',
   door: 'Ketuk langsung pada garis dinding untuk memasang pintu tunggal',
   'double-door': 'Ketuk langsung pada garis dinding untuk memasang pintu ganda',
   'sliding-door': 'Ketuk langsung pada garis dinding untuk memasang pintu geser kaca',
@@ -442,7 +444,20 @@ function renderInspector(sel) {
     });
     const colorInput = colorGroup.querySelector('input');
 
-    el.inspectorBody.append(nameGroup, matGroup, colorGroup, makeDeleteBtn());
+    const ceilWrap = document.createElement('label');
+    ceilWrap.className = 'checkbox-row';
+    const ceilChk = document.createElement('input');
+    ceilChk.type = 'checkbox';
+    ceilChk.checked = Boolean(room.noCeiling || room.isTerrace);
+    ceilChk.addEventListener('change', () => {
+      room.noCeiling = ceilChk.checked;
+      editor2d.markDirty();
+      if (viewer3d) viewer3d.rebuild();
+      scheduleSave();
+    });
+    ceilWrap.append(ceilChk, document.createTextNode(' Tanpa plafon (teras / luar)'));
+
+    el.inspectorBody.append(nameGroup, matGroup, colorGroup, ceilWrap, makeDeleteBtn());
   } else if (sel.kind === 'wall') {
     const wall = floor.walls.find((w) => w.id === sel.id);
     if (!wall) return el.inspector.classList.add('hidden');
@@ -496,28 +511,79 @@ function renderInspector(sel) {
         }, { step: '0.05' })
       );
     } else {
-      const btnRow = document.createElement('div');
-      btnRow.className = 'btn-row';
-      const flipBtn = document.createElement('button');
-      flipBtn.className = 'btn-secondary';
-      flipBtn.textContent = 'Balik Ayunan';
-      flipBtn.addEventListener('click', () => {
-        op.swing = (op.swing || 1) * -1;
+      const updateDoor = () => {
         editor2d.markDirty();
         if (viewer3d) viewer3d.rebuild();
         scheduleSave();
-      });
+        renderInspector(sel);
+      };
+
+      const swingLabel = document.createElement('label');
+      swingLabel.textContent = 'Arah Bukaan (Depan / Belakang)';
+      const swingGrp = document.createElement('div');
+      swingGrp.className = 'field-group';
+      const swingRow = document.createElement('div');
+      swingRow.className = 'btn-row';
+      const btnFront = document.createElement('button');
+      btnFront.className = `btn-secondary${(op.swing || 1) === 1 ? ' active-opt' : ''}`;
+      btnFront.textContent = '⬇ Depan';
+      btnFront.addEventListener('click', () => { op.swing = 1; updateDoor(); });
+      const btnBack = document.createElement('button');
+      btnBack.className = `btn-secondary${(op.swing || 1) === -1 ? ' active-opt' : ''}`;
+      btnBack.textContent = '⬆ Belakang';
+      btnBack.addEventListener('click', () => { op.swing = -1; updateDoor(); });
+      swingRow.append(btnFront, btnBack);
+      swingGrp.append(swingLabel, swingRow);
+      el.inspectorBody.append(swingGrp);
+
+      if (op.type === 'door' || op.type === 'sliding-door') {
+        const flipGrp = document.createElement('div');
+        flipGrp.className = 'field-group';
+        const flipLabel = document.createElement('label');
+        flipLabel.textContent = op.type === 'sliding-door' ? 'Arah Geser (Kiri / Kanan)' : 'Posisi Engsel (Kiri / Kanan)';
+        const flipRow = document.createElement('div');
+        flipRow.className = 'btn-row';
+        const btnLeft = document.createElement('button');
+        btnLeft.className = `btn-secondary${(op.flip || 1) === 1 ? ' active-opt' : ''}`;
+        btnLeft.textContent = op.type === 'sliding-door' ? '← Kiri' : 'Engsel Kiri';
+        btnLeft.addEventListener('click', () => { op.flip = 1; updateDoor(); });
+        const btnRight = document.createElement('button');
+        btnRight.className = `btn-secondary${(op.flip || 1) === -1 ? ' active-opt' : ''}`;
+        btnRight.textContent = op.type === 'sliding-door' ? 'Kanan →' : 'Engsel Kanan';
+        btnRight.addEventListener('click', () => { op.flip = -1; updateDoor(); });
+        flipRow.append(btnLeft, btnRight);
+        flipGrp.append(flipLabel, flipRow);
+        el.inspectorBody.append(flipGrp);
+      }
+
+      if (op.type === 'door') {
+        const modeGrp = document.createElement('div');
+        modeGrp.className = 'field-group';
+        const modeLabel = document.createElement('label');
+        modeLabel.textContent = 'Mode Ayunan Pintu';
+        const modeRow = document.createElement('div');
+        modeRow.className = 'btn-row';
+        const btnNormal = document.createElement('button');
+        btnNormal.className = `btn-secondary${op.openMode !== 'up' ? ' active-opt' : ''}`;
+        btnNormal.textContent = 'Samping';
+        btnNormal.addEventListener('click', () => { op.openMode = 'swing'; updateDoor(); });
+        const btnUp = document.createElement('button');
+        btnUp.className = `btn-secondary${op.openMode === 'up' ? ' active-opt' : ''}`;
+        btnUp.textContent = '▲ Ke Atas';
+        btnUp.addEventListener('click', () => { op.openMode = 'up'; updateDoor(); });
+        modeRow.append(btnNormal, btnUp);
+        modeGrp.append(modeLabel, modeRow);
+        el.inspectorBody.append(modeGrp);
+      }
+
       const openBtn = document.createElement('button');
       openBtn.className = 'btn-secondary';
-      openBtn.textContent = op.open ? 'Tutup' : 'Buka';
+      openBtn.textContent = op.open ? 'Tutup Pintu' : 'Buka Pintu (Coba di 3D)';
       openBtn.addEventListener('click', () => {
         op.open = !op.open;
-        openBtn.textContent = op.open ? 'Tutup' : 'Buka';
-        if (viewer3d) viewer3d.rebuild();
-        scheduleSave();
+        updateDoor();
       });
-      btnRow.append(flipBtn, openBtn);
-      el.inspectorBody.append(btnRow);
+      el.inspectorBody.append(openBtn);
     }
     el.inspectorBody.append(makeDeleteBtn());
   } else if (sel.kind === 'furniture') {
@@ -556,10 +622,10 @@ function renderInspector(sel) {
         scheduleSave();
       }, { step: '0.1', min: '0.1', max: '20' }),
       makeInputField('Tinggi (m)', 'number', item.height, (val) => {
-        item.height = Math.max(0.05, Math.min(6, Number(val) || 1));
+        item.height = Math.max(0.05, Math.min(9, Number(val) || 1));
         if (viewer3d) viewer3d.rebuild();
         scheduleSave();
-      }, { step: '0.1', min: '0.05', max: '6' }),
+      }, { step: '0.1', min: '0.05', max: '9' }),
       makeInputField('Warna', 'color', item.color || '#64748b', (val) => {
         item.color = val;
         editor2d.markDirty();
@@ -677,6 +743,7 @@ document.querySelectorAll('.floor-tab').forEach((btn) => {
 });
 
 document.querySelectorAll('.tool-btn').forEach((btn) => {
+  if (!btn.dataset.tool) return;
   btn.addEventListener('click', () => {
     const tool = btn.dataset.tool;
     document.querySelectorAll('.tool-btn').forEach((b) => b.classList.remove('active'));
@@ -685,6 +752,20 @@ document.querySelectorAll('.tool-btn').forEach((btn) => {
     el.hint2d.textContent = TOOL_HINTS[tool] || '';
     el.furniturePicker.classList.toggle('hidden', tool !== 'furniture');
   });
+});
+
+document.getElementById('autoFloorBtn').addEventListener('click', () => {
+  const floor = getFloor(project);
+  const count = detectClosedRooms(floor);
+  if (count > 0) {
+    editor2d.markDirty();
+    if (viewer3d) viewer3d.rebuild();
+    refreshStatsAndLabels();
+    scheduleSave();
+    showToast(`${count} lantai ruangan otomatis terdeteksi & ditambahkan!`);
+  } else {
+    showToast('Belum ada dinding tertutup baru — tutup dulu garis dindingnya');
+  }
 });
 
 document.getElementById('zoomInBtn').addEventListener('click', () => editor2d.zoomBy(1.22));
@@ -733,7 +814,11 @@ el.toggleRoofBtn.addEventListener('click', () => {
 
 el.roofStyleSelect.addEventListener('change', () => {
   project.roofStyle = el.roofStyleSelect.value;
-  if (viewer3d) viewer3d.rebuild();
+  if (viewer3d) {
+    const show = project.roofStyle !== 'none';
+    el.toggleRoofBtn.classList.toggle('active', show && viewer3d.showRoof);
+    viewer3d.rebuild();
+  }
   scheduleSave();
 });
 

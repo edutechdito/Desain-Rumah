@@ -27,6 +27,7 @@ export const FURNITURE_CATALOG = [
   { kind: 'rug', category: 'tamu', label: 'Karpet', width: 2.4, depth: 1.7, height: 0.03, color: '#94a3b8' },
   { kind: 'floor-lamp', category: 'tamu', label: 'Lampu Berdiri', width: 0.42, depth: 0.42, height: 1.6, color: '#fbbf24' },
   { kind: 'ac', category: 'tamu', label: 'AC Split', width: 0.92, depth: 0.24, height: 0.3, color: '#f8fafc' },
+  { kind: 'mezzanine', category: 'tamu', label: 'Mezzanine / Loft', width: 4.5, depth: 2.8, height: 3.45, color: '#18181b' },
 
   // Kamar Tidur & Kerja
   { kind: 'bed', category: 'kamar', label: 'Kasur Queen', width: 1.8, depth: 2.05, height: 0.6, color: '#60a5fa' },
@@ -51,12 +52,16 @@ export const FURNITURE_CATALOG = [
   { kind: 'shower', category: 'km', label: 'Shower Kaca', width: 1.0, depth: 1.0, height: 2.1, color: '#bae6fd' },
   { kind: 'bathtub', category: 'km', label: 'Bathtub', width: 0.82, depth: 1.65, height: 0.58, color: '#f8fafc' },
 
-  // Eksterior, Pagar, Kanopi & Garasi
+  // Eksterior, Teras Santai, Pagar, Kanopi & Garasi
+  { kind: 'outdoor-lounge', category: 'luar', label: 'Teras Santai Roster', width: 4.2, depth: 3.4, height: 3.1, color: '#6b8e6b' },
+  { kind: 'roster-wall', category: 'luar', label: 'Dinding Roster', width: 1.6, depth: 0.14, height: 1.8, color: '#6b8e6b' },
+  { kind: 'wood-slat-panel', category: 'luar', label: 'Kisi Kayu (WPC)', width: 1.1, depth: 0.1, height: 2.6, color: '#9c6639' },
+  { kind: 'ceiling-fan', category: 'tamu', label: 'Kipas Plafon', width: 1.25, depth: 1.25, height: 0.42, color: '#18181b' },
   { kind: 'fence', category: 'luar', label: 'Pagar Besi', width: 3.0, depth: 0.14, height: 1.45, color: '#1e293b' },
   { kind: 'gate', category: 'luar', label: 'Pintu Pagar', width: 3.2, depth: 0.18, height: 1.55, color: '#475569' },
   { kind: 'fence-wall', category: 'luar', label: 'Dinding Pagar', width: 3.0, depth: 0.22, height: 1.65, color: '#e2e8f0' },
   { kind: 'canopy', category: 'luar', label: 'Kanopi Luar', width: 3.6, depth: 3.2, height: 2.85, color: '#334155' },
-  { kind: 'tiered-canopy', category: 'luar', label: 'Kanopi Bertingkat', width: 4.0, depth: 3.8, height: 3.4, color: '#1e293b' },
+  { kind: 'tiered-canopy', category: 'luar', label: 'Kanopi Balkon 2 Lt', width: 4.5, depth: 3.6, height: 6.3, color: '#27272a' },
   { kind: 'plant', category: 'luar', label: 'Tanaman Pot', width: 0.55, depth: 0.55, height: 1.25, color: '#2f855a' },
   { kind: 'bench', category: 'luar', label: 'Bangku Taman', width: 1.5, depth: 0.52, height: 0.8, color: '#8c5a32' },
   { kind: 'motorcycle', category: 'luar', label: 'Sepeda Motor', width: 0.72, depth: 1.9, height: 1.1, color: '#dc2626' },
@@ -219,6 +224,130 @@ export function addRoomBox(floor, x1, y1, x2, y2, options = {}) {
   };
   floor.rooms.push(room);
   return room;
+}
+
+export function addFloorSlab(floor, x1, y1, x2, y2, options = {}) {
+  const minX = Math.min(x1, x2);
+  const maxX = Math.max(x1, x2);
+  const minY = Math.min(y1, y2);
+  const maxY = Math.max(y1, y2);
+  if (maxX - minX < 0.5 || maxY - minY < 0.5) return null;
+
+  const isFloor2 = options.isFloor2 === true;
+  const room = {
+    id: genId('r'),
+    name: options.name ?? (isFloor2 ? 'Balkon' : 'Teras / Lantai Luar'),
+    points: [
+      { x: roundCoord(minX), y: roundCoord(minY) },
+      { x: roundCoord(maxX), y: roundCoord(minY) },
+      { x: roundCoord(maxX), y: roundCoord(maxY) },
+      { x: roundCoord(minX), y: roundCoord(maxY) },
+    ],
+    floorMaterial: options.floorMaterial ?? 'concrete',
+    floorColor: options.floorColor ?? '#b0b8c1',
+    noCeiling: true,
+    isTerrace: true,
+  };
+  floor.rooms.push(room);
+  return room;
+}
+
+// Deteksi otomatis area ruangan tertutup dari garis dinding yang digambar manual (planar face finder)
+export function detectClosedRooms(floor) {
+  const nodeMap = new Map(floor.nodes.map((n) => [n.id, n]));
+  const adj = new Map();
+  const halfEdges = [];
+
+  for (const w of floor.walls) {
+    if ((w.height ?? DEFAULT_WALL_HEIGHT) < 1.2) continue; // abaikan pagar pendek
+    const a = nodeMap.get(w.a);
+    const b = nodeMap.get(w.b);
+    if (!a || !b || a.id === b.id) continue;
+    const e1 = { id: halfEdges.length, from: a.id, to: b.id, angle: Math.atan2(b.y - a.y, b.x - a.x), visited: false };
+    halfEdges.push(e1);
+    const e2 = { id: halfEdges.length, from: b.id, to: a.id, angle: Math.atan2(a.y - b.y, a.x - b.x), visited: false };
+    halfEdges.push(e2);
+    if (!adj.has(a.id)) adj.set(a.id, []);
+    if (!adj.has(b.id)) adj.set(b.id, []);
+    adj.get(a.id).push(e1);
+    adj.get(b.id).push(e2);
+  }
+
+  if (halfEdges.length < 6) return 0;
+
+  for (const list of adj.values()) {
+    list.sort((u, v) => u.angle - v.angle);
+  }
+
+  let created = 0;
+  for (const startEdge of halfEdges) {
+    if (startEdge.visited) continue;
+    const cycle = [];
+    let cur = startEdge;
+    let guard = 0;
+    let valid = true;
+
+    while (cur && !cur.visited && guard < 100) {
+      guard += 1;
+      cur.visited = true;
+      cycle.push(cur);
+      const nextNode = cur.to;
+      const outEdges = adj.get(nextNode);
+      if (!outEdges || outEdges.length < 2) {
+        valid = false;
+        break;
+      }
+      const backAngle = Math.atan2(
+        nodeMap.get(cur.from).y - nodeMap.get(nextNode).y,
+        nodeMap.get(cur.from).x - nodeMap.get(nextNode).x
+      );
+      let backIdx = -1;
+      let bestDiff = Infinity;
+      for (let i = 0; i < outEdges.length; i++) {
+        let diff = Math.abs(outEdges[i].angle - backAngle);
+        if (diff > Math.PI) diff = Math.PI * 2 - diff;
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          backIdx = i;
+        }
+      }
+      const nextIdx = (backIdx - 1 + outEdges.length) % outEdges.length;
+      cur = outEdges[nextIdx];
+      if (cur.id === startEdge.id) break;
+    }
+
+    if (!valid || cur?.id !== startEdge.id || cycle.length < 3) continue;
+
+    const pts = cycle.map((e) => {
+      const n = nodeMap.get(e.from);
+      return { x: roundCoord(n.x), y: roundCoord(n.y) };
+    });
+
+    // Hitung signed area; buang sisi terluar (unbounded outer face) & area terlalu kecil
+    let signedArea = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const p1 = pts[i];
+      const p2 = pts[(i + 1) % pts.length];
+      signedArea += p1.x * p2.y - p2.x * p1.y;
+    }
+    signedArea *= 0.5;
+    if (signedArea <= 0.45) continue;
+
+    const c = computePolygonCentroid(pts);
+    const alreadyExists = floor.rooms.some((r) => pointInPolygon(c.x, c.y, r.points));
+    if (alreadyExists) continue;
+
+    floor.rooms.push({
+      id: genId('r'),
+      name: `Ruang ${floor.rooms.length + 1}`,
+      points: pts,
+      floorMaterial: 'tile',
+      floorColor: '#e7e0d4',
+    });
+    created += 1;
+  }
+
+  return created;
 }
 
 export function addOpening(floor, wallId, type, t = 0.5, options = {}) {
