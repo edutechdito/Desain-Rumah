@@ -10,7 +10,7 @@
   <title>Rumah Design Studio Edutechdito — Desain 2D, 3D &amp; Berjalan</title>
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="stylesheet" href="./css/styles.css" />
+  <link rel="stylesheet" href="./css/styles.css?v=20261226c" />
 
   <script type="importmap">
     {
@@ -23,28 +23,110 @@
 </head>
 <body>
   <div id="app">
-    <!-- ==================== HEADER STUDIO TERANG (FloorCraft + Infurnia) ==================== -->
-    <header class="topbar">
-      <div class="brand">
-        <img src="./icons/icon.svg" alt="Rumah Design Studio Edutechdito" class="brand-icon" />
-        <div class="brand-text">
-          <span class="brand-name">Rumah Design Studio <em class="brand-accent">Edutechdito</em></span>
-          <span class="brand-sub" id="projectNameLabel">Rumah Tipe 45 (1 Lantai)</span>
+    <!-- ==================== HEADER TERPADU 2 LAPIS (OPSI B) ==================== -->
+    <header class="topbar" id="topbar">
+      <!-- Baris 1: Brand | Mode Switcher | Aksi Global -->
+      <div class="topbar-row-1">
+        <div class="brand">
+          <img src="./icons/icon.svg" alt="Rumah Design Studio Edutechdito" class="brand-icon" />
+          <div class="brand-text">
+            <span class="brand-name">Rumah Design Studio <em class="brand-accent">Edutechdito</em></span>
+            <span class="brand-sub" id="projectNameLabel">Rumah Tipe 45 (1 Lantai)</span>
+          </div>
+        </div>
+
+        <nav class="mode-switch" role="tablist" aria-label="Mode tampilan">
+          <button class="mode-btn active" data-mode="2d" role="tab">2D Denah</button>
+          <button class="mode-btn" data-mode="3d" role="tab">3D Model</button>
+          <button class="mode-btn mode-walk" data-mode="walk" role="tab">🚶 Berjalan</button>
+        </nav>
+
+        <div class="top-actions">
+          <button class="top-chip desktop-only" id="topExportBtn" title="Unduh Backup JSON">JSON</button>
+          <button class="top-chip desktop-only" id="topPngBtn" title="Simpan Tangkapan Layar PNG">PNG</button>
+          <button class="icon-btn" id="undoBtn" title="Urungkan (Ctrl+Z)" aria-label="Urungkan">↶</button>
+          <button class="icon-btn" id="redoBtn" title="Ulangi (Ctrl+Y)" aria-label="Ulangi">↷</button>
+          <button class="icon-btn menu-btn" id="menuBtn" title="Menu Proyek &amp; Pengaturan" aria-label="Menu Proyek">☰</button>
         </div>
       </div>
 
-      <nav class="mode-switch" role="tablist" aria-label="Mode tampilan">
-        <button class="mode-btn active" data-mode="2d" role="tab">2D Denah</button>
-        <button class="mode-btn" data-mode="3d" role="tab">3D Model</button>
-        <button class="mode-btn mode-walk" data-mode="walk" role="tab">🚶 Berjalan</button>
-      </nav>
+      <!-- Baris 2: Ribbon Kontekstual (Alat 2D atau Kontrol 3D menyatu tanpa celah) -->
+      <div class="topbar-ribbon" id="topbarRibbon">
+        <!-- Alat Gambar 2D -->
+        <div class="ribbon-group" id="toolbar2d" aria-label="Alat gambar 2D">
+          <button class="tool-btn active" data-tool="select" title="Pilih, geser, &amp; tarik ukuran ruangan">
+            <span class="t-ico">↖</span><span class="t-lbl">Pilih</span>
+          </button>
+          <button class="tool-btn" data-tool="wall" title="Gambar dinding berantai">
+            <span class="t-ico">╱</span><span class="t-lbl">Dinding</span>
+          </button>
+          <button class="tool-btn" data-tool="room" title="Buat kotak ruangan (lantai + 4 dinding)">
+            <span class="t-ico">▭</span><span class="t-lbl">Ruang</span>
+          </button>
+          <button class="tool-btn" data-tool="slab" title="Buat lantai / teras luar TANPA dinding">
+            <span class="t-ico">🟫</span><span class="t-lbl">Teras</span>
+          </button>
+          <button class="tool-btn" id="autoFloorBtn" type="button" title="Deteksi lantai otomatis dari dinding tertutup">
+            <span class="t-ico">✨</span><span class="t-lbl">Lantai</span>
+          </button>
+          <span class="ft-sep"></span>
+          <button class="tool-btn" data-tool="door" title="Pasang pintu tunggal">
+            <span class="t-ico">🚪</span><span class="t-lbl">Pintu</span>
+          </button>
+          <button class="tool-btn" data-tool="double-door" title="Pasang pintu ganda">
+            <span class="t-ico">⛩</span><span class="t-lbl">Pintu 2</span>
+          </button>
+          <button class="tool-btn" data-tool="sliding-door" title="Pasang pintu geser kaca">
+            <span class="t-ico">⇄</span><span class="t-lbl">Geser</span>
+          </button>
+          <button class="tool-btn" data-tool="window" title="Pasang jendela">
+            <span class="t-ico">⊞</span><span class="t-lbl">Jendela</span>
+          </button>
+          <button class="tool-btn hidden" data-tool="stair" id="stairToolBtn" title="Tangga penghubung Lt 1 → Lt 2">
+            <span class="t-ico">🪜</span><span class="t-lbl">Tangga</span>
+          </button>
+          <button class="tool-btn" data-tool="furniture" title="Tambah furnitur">
+            <span class="t-ico">🛋</span><span class="t-lbl">Furnitur</span>
+          </button>
+          <span class="ft-sep"></span>
+          <button class="tool-btn" data-tool="pan" title="Geser layar denah">
+            <span class="t-ico">✋</span><span class="t-lbl">Pan</span>
+          </button>
+          <button class="tool-btn danger" data-tool="delete" title="Hapus objek">
+            <span class="t-ico">🗑</span><span class="t-lbl">Hapus</span>
+          </button>
+        </div>
 
-      <div class="top-actions">
-        <button class="top-chip desktop-only" id="topExportBtn" title="Unduh Backup JSON">JSON</button>
-        <button class="top-chip desktop-only" id="topPngBtn" title="Simpan Tangkapan Layar PNG">PNG</button>
-        <button class="icon-btn" id="undoBtn" title="Urungkan (Ctrl+Z)" aria-label="Urungkan">↶</button>
-        <button class="icon-btn" id="redoBtn" title="Ulangi (Ctrl+Y)" aria-label="Ulangi">↷</button>
-        <button class="icon-btn menu-btn" id="menuBtn" title="Menu Proyek &amp; Pengaturan" aria-label="Menu Proyek">☰</button>
+        <!-- Kontrol 3D (otomatis menggantikan Baris 2 saat mode 3D Model aktif) -->
+        <div class="ribbon-group hidden" id="toolbar3d" aria-label="Kontrol 3D">
+          <button class="pill-btn active" id="toggleRoofBtn" title="Tampilkan / Sembunyikan Atap">Atap</button>
+          <select id="roofStyleSelect" class="mini-select ribbon-select" aria-label="Model atap">
+            <option value="hip">Limas</option>
+            <option value="gable">Pelana</option>
+            <option value="flat">Dak</option>
+            <option value="none">Tanpa</option>
+          </select>
+          <span class="ft-sep"></span>
+          <div class="seg-group" aria-label="Latar 3D">
+            <button type="button" class="pill-btn active" id="bgParkBtn">🌳 Taman</button>
+            <button type="button" class="pill-btn" id="bgStudioBtn">▦ Studio</button>
+          </div>
+          <span class="ft-sep"></span>
+          <div class="seg-group" aria-label="Pencahayaan">
+            <button class="pill-btn active" data-light="day" title="Siang">☀️</button>
+            <button class="pill-btn" data-light="evening" title="Sore">🌅</button>
+            <button class="pill-btn" data-light="night" title="Malam">🌙</button>
+          </div>
+          <span class="ft-sep"></span>
+          <div class="seg-group" id="floorFilter3d" aria-label="Filter lantai">
+            <button class="pill-btn active" data-show-floor="all">Semua</button>
+            <button class="pill-btn" data-show-floor="1">Lt 1</button>
+            <button class="pill-btn" data-show-floor="2">Lt 2</button>
+          </div>
+          <span class="ft-sep"></span>
+          <button class="pill-btn" id="resetCam3dBtn" title="Reset kamera">⟳ Reset</button>
+          <button class="cta-walk-btn" id="startWalkBtn">🚶 Jalan-jalan</button>
+        </div>
       </div>
     </header>
 
@@ -61,10 +143,24 @@
             <button class="icon-btn sm mobile-only" id="closeLeftDrawerBtn" aria-label="Tutup Panel">✕</button>
           </div>
 
-          <!-- TAB 1: RUANGAN (Quick Add + List dengan L-/L+/P-/P+) -->
+          <!-- TAB 1: RUANGAN (Pengaturan Geser/Tarik + Daftar Ruangan) -->
           <div class="side-pane active" id="paneRooms">
-            <div class="side-section-label">TAMBAH RUANGAN CEPAT</div>
-            <div class="preset-grid" id="roomPresetGrid"></div>
+            <div class="side-section-label">PENGATURAN RUANGAN</div>
+            <div class="room-opts-card">
+              <label class="checkbox-row">
+                <input type="checkbox" id="optAllowMoveRoom" checked />
+                <span>Geser ruangan (seret area)</span>
+              </label>
+              <label class="checkbox-row">
+                <input type="checkbox" id="optAllowResizeRoom" checked />
+                <span>Tarik sisi / sudut (ubah ukuran)</span>
+              </label>
+              <label class="checkbox-row">
+                <input type="checkbox" id="optMoveWithWalls" checked />
+                <span>Ikut geser dinding &amp; furnitur</span>
+              </label>
+              <p class="room-opts-hint">Pilih ruangan di denah → seret tengah untuk geser, atau tarik kotak biru di sisi/sudut untuk mengubah ukuran.</p>
+            </div>
 
             <div class="side-section-label">DAFTAR RUANGAN <span id="roomCountChip" class="mini-chip">0</span></div>
             <div class="room-list-panel" id="roomListPanel"></div>
@@ -120,54 +216,9 @@
           <!-- Tombol buka drawer kiri di HP Android -->
           <button type="button" class="mobile-drawer-btn mobile-only" id="openLeftDrawerBtn">☰ Katalog</button>
 
-          <!-- Floating Tool Pill Bar (tengah atas seperti FloorCraft) -->
-          <div class="floating-toolbar-2d" id="toolbar2d" aria-label="Alat gambar 2D">
-            <button class="tool-btn active" data-tool="select" title="Pilih &amp; geser objek">
-              <span class="t-ico">↖</span><span class="t-lbl">Pilih</span>
-            </button>
-            <button class="tool-btn" data-tool="wall" title="Gambar dinding berantai">
-              <span class="t-ico">╱</span><span class="t-lbl">Dinding</span>
-            </button>
-            <button class="tool-btn" data-tool="room" title="Buat kotak ruangan (lantai + 4 dinding)">
-              <span class="t-ico">▭</span><span class="t-lbl">Ruang</span>
-            </button>
-            <button class="tool-btn" data-tool="slab" title="Buat lantai / teras luar TANPA dinding">
-              <span class="t-ico">🟫</span><span class="t-lbl">Teras</span>
-            </button>
-            <button class="tool-btn" id="autoFloorBtn" type="button" title="Deteksi lantai otomatis dari dinding tertutup">
-              <span class="t-ico">✨</span><span class="t-lbl">Lantai</span>
-            </button>
-            <span class="ft-sep"></span>
-            <button class="tool-btn" data-tool="door" title="Pasang pintu tunggal">
-              <span class="t-ico">🚪</span><span class="t-lbl">Pintu</span>
-            </button>
-            <button class="tool-btn" data-tool="double-door" title="Pasang pintu ganda">
-              <span class="t-ico">⛩</span><span class="t-lbl">Pintu 2</span>
-            </button>
-            <button class="tool-btn" data-tool="sliding-door" title="Pasang pintu geser kaca">
-              <span class="t-ico">⇄</span><span class="t-lbl">Geser</span>
-            </button>
-            <button class="tool-btn" data-tool="window" title="Pasang jendela">
-              <span class="t-ico">⊞</span><span class="t-lbl">Jendela</span>
-            </button>
-            <button class="tool-btn hidden" data-tool="stair" id="stairToolBtn" title="Tangga penghubung Lt 1 → Lt 2">
-              <span class="t-ico">🪜</span><span class="t-lbl">Tangga</span>
-            </button>
-            <button class="tool-btn" data-tool="furniture" title="Tambah furnitur">
-              <span class="t-ico">🛋</span><span class="t-lbl">Furnitur</span>
-            </button>
-            <span class="ft-sep"></span>
-            <button class="tool-btn" data-tool="pan" title="Geser layar denah">
-              <span class="t-ico">✋</span><span class="t-lbl">Pan</span>
-            </button>
-            <button class="tool-btn danger" data-tool="delete" title="Hapus objek">
-              <span class="t-ico">🗑</span><span class="t-lbl">Hapus</span>
-            </button>
-          </div>
-
-          <!-- Petunjuk tipis di bawah toolbar -->
+          <!-- Petunjuk tipis di atas kanvas -->
           <div class="chip-hint-2d desktop-only" id="hint2d">
-            Ketuk objek untuk ubah properti • Seret titik sudut untuk ubah dinding • Scroll untuk zoom
+            Pilih ruangan → seret untuk geser, atau tarik kotak biru di sisi/sudut untuk ubah ukuran
           </div>
 
           <!-- Legenda Warna (pojok kanan atas seperti FloorCraft) -->
@@ -208,7 +259,7 @@
 
         <!-- Overlay Kontrol Mode 3D Orbit (Infurnia Light Studio Style) -->
         <div id="hud3d" class="hud-3d">
-          <!-- Kartu Detail Desain Kiri (seperti Infurnia) -->
+          <!-- Kartu Detail Desain Kiri (ringkas, kontrol utama ada di ribbon atas) -->
           <div class="design-details-card desktop-only" id="designDetailsCard">
             <div class="dd-head">Detail Desain</div>
             <div class="dd-body">
@@ -217,27 +268,6 @@
               <div class="dd-row"><span>Luas Dalam</span><strong id="ddIndoor">0 m²</strong></div>
               <div class="dd-row"><span>Luas Luar</span><strong id="ddOutdoor">0 m²</strong></div>
               <div class="dd-row dd-total"><span>Total</span><strong id="ddTotal">0 m²</strong></div>
-              <div class="dd-divider"></div>
-              <div class="dd-label">Latar 3D</div>
-              <div class="dd-bg-toggle">
-                <button type="button" class="pill-btn active" id="bgParkBtn">🌳 Taman</button>
-                <button type="button" class="pill-btn" id="bgStudioBtn">▦ Studio</button>
-              </div>
-              <div class="dd-label">Atap &amp; Cahaya</div>
-              <div class="dd-controls">
-                <button class="pill-btn active" id="toggleRoofBtn">Atap</button>
-                <select id="roofStyleSelect" class="mini-select" aria-label="Model atap">
-                  <option value="hip">Limas</option>
-                  <option value="gable">Pelana</option>
-                  <option value="flat">Dak</option>
-                  <option value="none">Tanpa</option>
-                </select>
-              </div>
-              <div class="dd-bg-toggle" style="margin-top:6px;">
-                <button class="pill-btn active" data-light="day" title="Siang">☀️</button>
-                <button class="pill-btn" data-light="evening" title="Sore">🌅</button>
-                <button class="pill-btn" data-light="night" title="Malam">🌙</button>
-              </div>
             </div>
           </div>
 
@@ -256,17 +286,6 @@
               <button class="pill-btn desktop-only" data-cam-preset="right">Kanan</button>
               <button class="pill-btn" data-cam-preset="iso">Isometrik</button>
             </div>
-
-            <div class="seg-group" id="floorFilter3d" aria-label="Filter lantai">
-              <button class="pill-btn active" data-show-floor="all">Semua</button>
-              <button class="pill-btn" data-show-floor="1">Lt 1</button>
-              <button class="pill-btn" data-show-floor="2">Lt 2</button>
-            </div>
-
-            <button class="pill-btn mobile-only" id="mobileRoofBtn">Atap</button>
-            <button class="pill-btn mobile-only" id="mobileStudioBtn">Grid</button>
-            <button class="pill-btn" id="resetCam3dBtn" title="Reset kamera">⟳</button>
-            <button class="cta-walk-btn" id="startWalkBtn">🚶 Jalan-jalan</button>
           </div>
         </div>
 
@@ -424,6 +443,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/main.js"></script>
+  <script type="module" src="./js/main.js?v=20261226c"></script>
 </body>
 </html>

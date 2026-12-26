@@ -13,7 +13,7 @@ import {
   DEFAULT_WALL_THICKNESS,
   SLAB_THICKNESS,
   pointInPolygon,
-} from './model.js';
+} from './model.js?v=20261226c';
 
 export class Viewer3D {
   constructor(container, callbacks = {}) {
@@ -2349,6 +2349,198 @@ export class Viewer3D {
       spotGlow.position.set(0, topH - 0.35, tZ);
       g.add(spotGlow);
       this.interiorLights.push(spotGlow);
+    } else if (item.kind === 'wood-loft') {
+      // Loft / Kanopi Bertingkat Kayu Dalam Ruangan (sesuai referensi tiny-house):
+      // - Dek papan kayu hangat melayang (tanpa tiang sudut yang menghalangi bawah)
+      // - Balok fascia depan cokelat tua tebal + lis samping/belakang rapi
+      // - Rel pipa besi hitam di depan balok untuk tangga geser
+      // - Tangga kayu gelap ramping dengan roller hook besi di sisi kiri depan
+      const woodColor = item.color || '#a87442';
+      const topWoodTex = this.getTexture('wood');
+      topWoodTex.repeat.set(Math.max(1.5, w / 1.15), Math.max(1.2, d / 1.15));
+      const topWoodMat = new THREE.MeshStandardMaterial({
+        color: woodColor,
+        map: topWoodTex,
+        roughness: 0.58,
+        metalness: 0.02,
+      });
+      const soffitTex = this.getTexture('wood');
+      soffitTex.repeat.set(Math.max(1.5, w / 1.2), Math.max(1.2, d / 1.2));
+      const soffitMat = new THREE.MeshStandardMaterial({
+        color: '#6b472a',
+        map: soffitTex,
+        roughness: 0.72,
+      });
+      const beamMat = new THREE.MeshStandardMaterial({
+        color: '#3f2a18',
+        roughness: 0.62,
+        metalness: 0.04,
+      });
+      const ironMat = new THREE.MeshStandardMaterial({
+        color: '#18181b',
+        metalness: 0.74,
+        roughness: 0.3,
+      });
+      const ladderMat = new THREE.MeshStandardMaterial({
+        color: '#33302d',
+        roughness: 0.76,
+        metalness: 0.06,
+      });
+      const rungMat = new THREE.MeshStandardMaterial({
+        color: '#423c37',
+        roughness: 0.68,
+        metalness: 0.04,
+      });
+
+      const deckThick = 0.15;
+      const beamH = 0.19;
+      const beamD = 0.075;
+      const deckTopY = Math.max(1.75, h);
+      const deckBotY = deckTopY - deckThick;
+
+      // Lapisan lantai kayu atas (flush di deckTopY)
+      const topSlab = new THREE.Mesh(
+        new THREE.BoxGeometry(w, deckThick - 0.035, d - beamD),
+        topWoodMat
+      );
+      topSlab.position.set(0, deckTopY - (deckThick - 0.035) / 2, -beamD / 2);
+      topSlab.castShadow = true;
+      topSlab.receiveShadow = true;
+      g.add(topSlab);
+
+      // Plafon kayu bawah (soffit) agar tampak rapi dari bawah
+      const soffit = new THREE.Mesh(
+        new THREE.BoxGeometry(w - 0.01, 0.035, d - beamD),
+        soffitMat
+      );
+      soffit.position.set(0, deckBotY + 0.0175, -beamD / 2);
+      soffit.castShadow = true;
+      soffit.receiveShadow = true;
+      g.add(soffit);
+
+      // Balok fascia depan cokelat tua tebal (ciri khas loft kayu referensi)
+      const frontBeam = new THREE.Mesh(new THREE.BoxGeometry(w, beamH, beamD), beamMat);
+      frontBeam.position.set(0, deckTopY - beamH / 2, d / 2 - beamD / 2);
+      frontBeam.castShadow = true;
+      frontBeam.receiveShadow = true;
+      g.add(frontBeam);
+
+      // Lis samping & belakang tipis serta cleat penyangga dinding tersembunyi
+      for (const sx of [-1, 1]) {
+        const sideTrim = new THREE.Mesh(new THREE.BoxGeometry(0.028, deckThick, d - beamD), beamMat);
+        sideTrim.position.set(sx * (w / 2 - 0.014), deckTopY - deckThick / 2, -beamD / 2);
+        g.add(sideTrim);
+
+        const sideCleat = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.065, d - beamD - 0.06), beamMat);
+        sideCleat.position.set(sx * (w / 2 - 0.02), deckBotY - 0.032, -beamD / 2);
+        g.add(sideCleat);
+      }
+      const backCleat = new THREE.Mesh(new THREE.BoxGeometry(w - 0.04, 0.065, 0.04), beamMat);
+      backCleat.position.set(0, deckBotY - 0.032, -d / 2 + 0.02);
+      g.add(backCleat);
+
+      // Lampu downlight kecil hangat tertanam di bawah dek loft (nyala saat mode malam/sore)
+      const loftLedMat = new THREE.MeshStandardMaterial({
+        color: '#fef3c7',
+        emissive: '#fbbf24',
+        emissiveIntensity: 1.5,
+        roughness: 0.2,
+      });
+      const lampCount = w >= 2.8 ? 3 : 2;
+      for (let i = 0; i < lampCount; i++) {
+        const lx = lampCount === 1 ? 0 : -w * 0.28 + (w * 0.56 * i) / (lampCount - 1);
+        const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.012, 12), loftLedMat);
+        lamp.position.set(lx, deckBotY - 0.006, -0.08);
+        g.add(lamp);
+      }
+      const loftGlow = new THREE.PointLight('#fde68a', 0, 8, 1.7);
+      loftGlow.position.set(0, deckBotY - 0.25, -0.08);
+      g.add(loftGlow);
+      this.interiorLights.push(loftGlow);
+
+      // Rel pipa besi hitam horizontal untuk tangga geser di depan balok fascia
+      const railY = deckTopY - beamH * 0.56;
+      const railZ = d / 2 + 0.06;
+      const railLen = Math.max(0.8, w - 0.14);
+      const railPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, railLen, 14), ironMat);
+      railPipe.rotation.z = Math.PI / 2;
+      railPipe.position.set(0, railY, railZ);
+      railPipe.castShadow = true;
+      g.add(railPipe);
+
+      // End-stop caps di kedua ujung rel
+      for (const sx of [-1, 1]) {
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.022, 12), ironMat);
+        cap.rotation.z = Math.PI / 2;
+        cap.position.set(sx * (railLen / 2 + 0.004), railY, railZ);
+        g.add(cap);
+      }
+
+      // Bracket penyangga pipa rel ke balok fascia depan
+      const bracketCount = Math.max(3, Math.round(railLen / 0.72) + 1);
+      for (let i = 0; i < bracketCount; i++) {
+        const bx = -railLen * 0.46 + (railLen * 0.92 * i) / (bracketCount - 1);
+        const brk = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.062, 10), ironMat);
+        brk.rotation.x = Math.PI / 2;
+        brk.position.set(bx, railY, d / 2 + 0.03);
+        g.add(brk);
+        const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.012, 10), ironMat);
+        plate.rotation.x = Math.PI / 2;
+        plate.position.set(bx, railY, d / 2 + 0.006);
+        g.add(plate);
+      }
+
+      // Tangga kayu gelap ramping (library ladder) miring di sisi kiri depan
+      const ladderW = Math.min(0.56, Math.max(0.42, w * 0.18));
+      const ladderCX = -w / 2 + ladderW / 2 + Math.min(0.26, Math.max(0.1, w * 0.08));
+      const stileW = 0.042;
+      const stileD = 0.082;
+      const topZ = railZ + 0.022;
+      const topY = railY;
+      const run = Math.min(0.74, Math.max(0.44, deckTopY * 0.28));
+      const botZ = topZ + run;
+      const stileLen = Math.hypot(topY, run);
+      const tiltAng = Math.atan2(run, topY);
+
+      for (const side of [-1, 1]) {
+        const sx = ladderCX + side * (ladderW / 2 - stileW / 2);
+        const stile = new THREE.Mesh(new THREE.BoxGeometry(stileW, stileLen, stileD), ladderMat);
+        stile.position.set(sx, topY / 2, (topZ + botZ) / 2);
+        stile.rotation.x = -tiltAng;
+        stile.castShadow = true;
+        stile.receiveShadow = true;
+        g.add(stile);
+
+        // Kait roller besi hitam yang menggantung tangga ke rel pipa
+        const hookStrap = new THREE.Mesh(new THREE.BoxGeometry(stileW + 0.008, 0.13, 0.022), ironMat);
+        hookStrap.position.set(sx, railY - 0.02, topZ - 0.004);
+        g.add(hookStrap);
+        const hookArm = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.024, 0.06), ironMat);
+        hookArm.position.set(sx, railY + 0.04, (railZ + topZ) / 2);
+        g.add(hookArm);
+        const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.018, 12), ironMat);
+        roller.rotation.z = Math.PI / 2;
+        roller.position.set(sx, railY + 0.042, railZ);
+        g.add(roller);
+
+        // Alas karet kecil di kaki tangga agar rata di lantai
+        const foot = new THREE.Mesh(new THREE.BoxGeometry(stileW + 0.006, 0.016, stileD + 0.012), ironMat);
+        foot.position.set(sx, 0.008, botZ);
+        g.add(foot);
+      }
+
+      // Anak tangga kayu pipih mendatar (horizontal treads)
+      const stepCount = Math.max(7, Math.round(topY / 0.24));
+      for (let i = 1; i <= stepCount; i++) {
+        const frac = i / (stepCount + 0.45);
+        const sy = frac * topY;
+        const sz = botZ - frac * run;
+        const rung = new THREE.Mesh(new THREE.BoxGeometry(ladderW - stileW, 0.032, 0.082), rungMat);
+        rung.position.set(ladderCX, sy, sz);
+        rung.castShadow = true;
+        rung.receiveShadow = true;
+        g.add(rung);
+      }
     } else if (item.kind === 'mezzanine') {
       // Mezzanine / Kanopi Bertingkat Dalam Rumah (sesuai referensi):
       // - 4 tiang baja hitam matte

@@ -12,22 +12,24 @@ import {
   setFloor2WallHeight,
   detectClosedRooms,
   resizeRoom,
-  addRoomFromPreset,
+  getRoomBounds,
+  setRoomSize,
+  translateRoom,
   isOutdoorRoom,
   computePolygonArea,
-  ROOM_PRESETS,
   FURNITURE_CATALOG,
   FURNITURE_CATEGORIES,
   ROOM_MATERIALS,
   hasFloor2Content,
-} from './model.js';
-import { TEMPLATES, createType45Template } from './templates.js';
-import { Editor2D } from './editor2d.js';
+} from './model.js?v=20261226c';
+import { TEMPLATES, createType45Template } from './templates.js?v=20261226c';
+import { Editor2D } from './editor2d.js?v=20261226c';
 
 const STORAGE_KEY = 'denahkita_3d_project_v2'; // Pertahankan key agar desain user tetap tersimpan
+const ROOM_OPTS_KEY = 'edutechdito_room_opts_v1';
 
 const TOOL_HINTS = {
-  select: 'Ketuk objek untuk ubah properti • Seret titik sudut dinding untuk ubah bentuk',
+  select: 'Pilih ruangan → seret untuk geser, atau tarik kotak biru di sisi/sudut untuk ubah ukuran',
   wall: 'Ketuk titik awal & akhir dinding • Ketuk 2x / Enter untuk selesai',
   room: 'Seret di canvas untuk membuat ruangan persegi lengkap dengan dinding',
   slab: 'Seret di canvas untuk membuat lantai / teras luar / carport / taman TANPA dinding',
@@ -107,9 +109,11 @@ const el = {
   sidebarLeft: document.getElementById('sidebarLeft'),
   openLeftDrawerBtn: document.getElementById('openLeftDrawerBtn'),
   closeLeftDrawerBtn: document.getElementById('closeLeftDrawerBtn'),
-  roomPresetGrid: document.getElementById('roomPresetGrid'),
   roomListPanel: document.getElementById('roomListPanel'),
   roomCountChip: document.getElementById('roomCountChip'),
+  optAllowMoveRoom: document.getElementById('optAllowMoveRoom'),
+  optAllowResizeRoom: document.getElementById('optAllowResizeRoom'),
+  optMoveWithWalls: document.getElementById('optMoveWithWalls'),
   sideStatsMini: document.getElementById('sideStatsMini'),
   inspectorStats: document.getElementById('inspectorStats'),
   topExportBtn: document.getElementById('topExportBtn'),
@@ -121,8 +125,9 @@ const el = {
   ddTotal: document.getElementById('ddTotal'),
   bgParkBtn: document.getElementById('bgParkBtn'),
   bgStudioBtn: document.getElementById('bgStudioBtn'),
-  mobileRoofBtn: document.getElementById('mobileRoofBtn'),
-  mobileStudioBtn: document.getElementById('mobileStudioBtn'),
+  topbarRibbon: document.getElementById('topbarRibbon'),
+  toolbar2d: document.getElementById('toolbar2d'),
+  toolbar3d: document.getElementById('toolbar3d'),
 };
 
 function showToast(msg) {
@@ -244,39 +249,13 @@ function refreshStatsAndLabels() {
   renderRoomListPanel();
 }
 
-function buildRoomPresetGrid() {
-  if (!el.roomPresetGrid) return;
-  el.roomPresetGrid.innerHTML = '';
-  for (const preset of ROOM_PRESETS) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'preset-card';
-    btn.innerHTML = `<span class="pc-ico">${preset.icon}</span><span class="pc-name">${preset.label}</span><span class="pc-size">${preset.width}×${preset.depth}m</span>`;
-    btn.addEventListener('click', () => {
-      pushUndo();
-      const r = addRoomFromPreset(project, preset);
-      if (r) {
-        editor2d.selected = { kind: 'room', id: r.id };
-        renderInspector(editor2d.selected);
-        editor2d.fitView();
-        if (viewer3d) viewer3d.rebuild();
-        refreshStatsAndLabels();
-        scheduleSave();
-        el.sidebarLeft?.classList.remove('open');
-        showToast(`${preset.label} ditambahkan (${preset.width}×${preset.depth}m)`);
-      }
-    });
-    el.roomPresetGrid.appendChild(btn);
-  }
-}
-
 function renderRoomListPanel() {
   if (!el.roomListPanel) return;
   const floor = getFloor(project);
   if (el.roomCountChip) el.roomCountChip.textContent = String(floor.rooms.length);
   el.roomListPanel.innerHTML = '';
   if (floor.rooms.length === 0) {
-    el.roomListPanel.innerHTML = '<div style="font-size:11.5px;color:#64748b;padding:8px 0;">Belum ada ruangan di lantai ini. Ketuk preset di atas atau seret alat Ruang / Teras.</div>';
+    el.roomListPanel.innerHTML = '<div style="font-size:11.5px;color:#64748b;padding:8px 0;">Belum ada ruangan di lantai ini. Gunakan alat <strong>Ruang</strong>, <strong>Teras</strong>, atau <strong>Dinding</strong> di toolbar atas.</div>';
     return;
   }
   for (const room of floor.rooms) {
@@ -310,7 +289,7 @@ function renderRoomListPanel() {
       b.textContent = label;
       b.addEventListener('click', () => {
         pushUndo();
-        resizeRoom(floor, room.id, dw, dd);
+        resizeRoom(floor, room.id, dw, dd, editor2d.moveRoomWithWalls);
         editor2d.markDirty();
         if (viewer3d) viewer3d.rebuild();
         refreshStatsAndLabels();
@@ -401,8 +380,8 @@ async function ensure3DReady() {
   loading3dPromise = (async () => {
     try {
       const [{ Viewer3D }, { WalkthroughController }] = await Promise.all([
-        import('./viewer3d.js'),
-        import('./walkthrough.js'),
+        import('./viewer3d.js?v=20261226c'),
+        import('./walkthrough.js?v=20261226c'),
       ]);
       viewer3d = new Viewer3D(el.container3d, {
         onDoorToggle: (op) => {
@@ -462,17 +441,24 @@ async function switchMode(mode) {
   if (mode === '2d') {
     el.view2d.classList.add('active');
     el.view3d.classList.remove('active');
+    el.topbarRibbon?.classList.remove('hidden');
+    el.toolbar2d?.classList.remove('hidden');
+    el.toolbar3d?.classList.add('hidden');
     editor2d.resize();
     editor2d.markDirty();
   } else if (mode === '3d') {
     el.view2d.classList.remove('active');
     el.view3d.classList.add('active');
+    el.topbarRibbon?.classList.remove('hidden');
+    el.toolbar2d?.classList.add('hidden');
+    el.toolbar3d?.classList.remove('hidden');
     el.hud3d.classList.remove('hidden');
     viewer3d.resize();
     viewer3d.setProject(project, false);
   } else if (mode === 'walk') {
     el.view2d.classList.remove('active');
     el.view3d.classList.add('active');
+    el.topbarRibbon?.classList.add('hidden');
     el.hud3d.classList.add('hidden');
     viewer3d.resize();
     viewer3d.setProject(project, false);
@@ -625,7 +611,78 @@ function renderInspector(sel) {
     });
     ceilWrap.append(ceilChk, document.createTextNode(' Tanpa plafon (teras / luar)'));
 
-    el.inspectorBody.append(nameGroup, matGroup, colorGroup, ceilWrap, makeDeleteBtn());
+    // Kunci posisi & ukuran ruangan (cegah tergeser tak sengaja)
+    const lockWrap = document.createElement('label');
+    lockWrap.className = 'checkbox-row';
+    const lockChk = document.createElement('input');
+    lockChk.type = 'checkbox';
+    lockChk.checked = Boolean(room.locked);
+    lockChk.addEventListener('change', () => {
+      room.locked = lockChk.checked;
+      editor2d.markDirty();
+      renderInspector(sel);
+      scheduleSave();
+      showToast(room.locked ? 'Posisi ruangan dikunci' : 'Ruangan bisa digeser & ditarik');
+    });
+    lockWrap.append(lockChk, document.createTextNode(' 🔒 Kunci posisi ruangan'));
+
+    // Ubah ukuran Lebar & Panjang secara presisi
+    const rb = getRoomBounds(room) || { width: 3, depth: 3 };
+    const sizeRow = document.createElement('div');
+    sizeRow.className = 'field-row';
+    const wField = makeInputField('Lebar (m)', 'number', rb.width.toFixed(2), (val) => {
+      const nb = getRoomBounds(room);
+      if (!nb) return;
+      setRoomSize(floor, room.id, Number(val), nb.depth, editor2d.moveRoomWithWalls);
+      editor2d.markDirty();
+      if (viewer3d) viewer3d.rebuild();
+      refreshStatsAndLabels();
+      scheduleSave();
+    }, { step: '0.25', min: '0.6', max: '25' });
+    const dField = makeInputField('Panjang (m)', 'number', rb.depth.toFixed(2), (val) => {
+      const nb = getRoomBounds(room);
+      if (!nb) return;
+      setRoomSize(floor, room.id, nb.width, Number(val), editor2d.moveRoomWithWalls);
+      editor2d.markDirty();
+      if (viewer3d) viewer3d.rebuild();
+      refreshStatsAndLabels();
+      scheduleSave();
+    }, { step: '0.25', min: '0.6', max: '25' });
+    sizeRow.append(wField, dField);
+
+    // Tombol geser posisi presisi (← ↑ ↓ → 0.5m)
+    const nudgeGrp = document.createElement('div');
+    nudgeGrp.className = 'field-group';
+    const nudgeLbl = document.createElement('label');
+    nudgeLbl.textContent = 'Geser Posisi Ruangan (0.5 m)';
+    const nudgePad = document.createElement('div');
+    nudgePad.className = 'nudge-pad';
+    const nudges = [
+      ['←', -0.5, 0, 'Geser kiri'],
+      ['↑', 0, -0.5, 'Geser atas'],
+      ['↓', 0, 0.5, 'Geser bawah'],
+      ['→', 0.5, 0, 'Geser kanan'],
+    ];
+    for (const [sym, dx, dy, tip] of nudges) {
+      const nb = document.createElement('button');
+      nb.type = 'button';
+      nb.textContent = sym;
+      nb.title = tip;
+      nb.disabled = Boolean(room.locked);
+      nb.addEventListener('click', () => {
+        if (room.locked) return;
+        pushUndo();
+        translateRoom(floor, room.id, dx, dy, editor2d.moveRoomWithWalls);
+        editor2d.markDirty();
+        if (viewer3d) viewer3d.rebuild();
+        refreshStatsAndLabels();
+        scheduleSave();
+      });
+      nudgePad.appendChild(nb);
+    }
+    nudgeGrp.append(nudgeLbl, nudgePad);
+
+    el.inspectorBody.append(nameGroup, matGroup, colorGroup, sizeRow, nudgeGrp, lockWrap, ceilWrap, makeDeleteBtn());
   } else if (sel.kind === 'wall') {
     const wall = floor.walls.find((w) => w.id === sel.id);
     if (!wall) return el.inspector.classList.remove('mobile-show');
@@ -956,7 +1013,60 @@ el.closeLeftDrawerBtn?.addEventListener('click', () => el.sidebarLeft?.classList
 el.topExportBtn?.addEventListener('click', () => el.exportJsonBtn.click());
 el.topPngBtn?.addEventListener('click', () => el.screenshotBtn.click());
 
-buildRoomPresetGrid();
+// Pengaturan Geser & Tarik Ukuran Ruangan (disimpan di perangkat)
+function loadRoomOpts() {
+  try {
+    const raw = localStorage.getItem(ROOM_OPTS_KEY);
+    if (!raw) return;
+    const o = JSON.parse(raw);
+    if (typeof o.allowMoveRoom === 'boolean') editor2d.allowMoveRoom = o.allowMoveRoom;
+    if (typeof o.allowResizeRoom === 'boolean') editor2d.allowResizeRoom = o.allowResizeRoom;
+    if (typeof o.moveRoomWithWalls === 'boolean') editor2d.moveRoomWithWalls = o.moveRoomWithWalls;
+  } catch {
+    // ignore
+  }
+}
+function saveRoomOpts() {
+  try {
+    localStorage.setItem(
+      ROOM_OPTS_KEY,
+      JSON.stringify({
+        allowMoveRoom: editor2d.allowMoveRoom,
+        allowResizeRoom: editor2d.allowResizeRoom,
+        moveRoomWithWalls: editor2d.moveRoomWithWalls,
+      })
+    );
+  } catch {
+    // ignore
+  }
+}
+loadRoomOpts();
+if (el.optAllowMoveRoom) {
+  el.optAllowMoveRoom.checked = editor2d.allowMoveRoom;
+  el.optAllowMoveRoom.addEventListener('change', () => {
+    editor2d.allowMoveRoom = el.optAllowMoveRoom.checked;
+    editor2d.markDirty();
+    saveRoomOpts();
+    showToast(editor2d.allowMoveRoom ? 'Geser ruangan diaktifkan' : 'Geser ruangan dimatikan');
+  });
+}
+if (el.optAllowResizeRoom) {
+  el.optAllowResizeRoom.checked = editor2d.allowResizeRoom;
+  el.optAllowResizeRoom.addEventListener('change', () => {
+    editor2d.allowResizeRoom = el.optAllowResizeRoom.checked;
+    editor2d.markDirty();
+    saveRoomOpts();
+    showToast(editor2d.allowResizeRoom ? 'Tarik ukuran sisi/sudut diaktifkan' : 'Tarik ukuran disembunyikan');
+  });
+}
+if (el.optMoveWithWalls) {
+  el.optMoveWithWalls.checked = editor2d.moveRoomWithWalls;
+  el.optMoveWithWalls.addEventListener('change', () => {
+    editor2d.moveRoomWithWalls = el.optMoveWithWalls.checked;
+    saveRoomOpts();
+    showToast(editor2d.moveRoomWithWalls ? 'Dinding & furnitur ikut bergerak' : 'Hanya area lantai yang bergerak');
+  });
+}
 
 document.querySelectorAll('.tool-btn').forEach((btn) => {
   if (!btn.dataset.tool) return;
@@ -1074,18 +1184,9 @@ const applyStudioBg = (studio) => {
   viewer3d?.setStudioMode(studio);
   el.bgParkBtn?.classList.toggle('active', !studio);
   el.bgStudioBtn?.classList.toggle('active', studio);
-  el.mobileStudioBtn?.classList.toggle('active', studio);
 };
 el.bgParkBtn?.addEventListener('click', () => applyStudioBg(false));
 el.bgStudioBtn?.addEventListener('click', () => applyStudioBg(true));
-el.mobileStudioBtn?.addEventListener('click', () => applyStudioBg(!viewer3d?.studioMode));
-el.mobileRoofBtn?.addEventListener('click', () => {
-  if (!viewer3d) return;
-  const next = !viewer3d.showRoof;
-  el.toggleRoofBtn.classList.toggle('active', next);
-  el.mobileRoofBtn.classList.toggle('active', next);
-  viewer3d.setShowRoof(next);
-});
 
 // Modal Menu Proyek
 el.menuBtn.addEventListener('click', () => {

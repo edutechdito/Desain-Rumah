@@ -8,7 +8,7 @@ import {
   getWalkStartPosition,
   clamp,
   hasFloor2Content,
-} from './model.js';
+} from './model.js?v=20261226c';
 
 export class WalkthroughController {
   constructor(viewer3d, ui, callbacks = {}) {

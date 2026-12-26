@@ -6,7 +6,7 @@ import {
   addFurniture,
   addStair,
   getFloor,
-} from './model.js';
+} from './model.js?v=20261226c';
 
 function pushRoom(floor, name, x1, y1, x2, y2, floorMaterial, floorColor) {
   floor.rooms.push({

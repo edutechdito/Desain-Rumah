@@ -17,10 +17,12 @@ import {
   computePolygonCentroid,
   pointInPolygon,
   distToSegment,
+  getRoomBounds,
+  detachRoomSharedNodes,
   clamp,
   roundCoord,
   FURNITURE_CATALOG,
-} from './model.js';
+} from './model.js?v=20261226c';
 
 export class Editor2D {
   constructor(canvas, callbacks = {}) {
@@ -33,6 +35,11 @@ export class Editor2D {
     this.furnitureKind = 'sofa';
     this.snapGrid = 0.25;
     this.showDimensions = true;
+
+    // Pengaturan geser & tarik ukuran ruangan yang dipilih
+    this.allowMoveRoom = true;
+    this.allowResizeRoom = true;
+    this.moveRoomWithWalls = true;
 
     // Kamera 2D (koordinat dunia meter -> layar px)
     this.camX = 4.5;
@@ -294,6 +301,41 @@ export class Editor2D {
     return null;
   }
 
+  getRoomHandles(room) {
+    const b = getRoomBounds(room);
+    if (!b) return [];
+    const mx = (b.minX + b.maxX) / 2;
+    const my = (b.minY + b.maxY) / 2;
+    return [
+      { id: 'nw', x: b.minX, y: b.minY, cursor: 'nwse-resize' },
+      { id: 'n', x: mx, y: b.minY, cursor: 'ns-resize' },
+      { id: 'ne', x: b.maxX, y: b.minY, cursor: 'nesw-resize' },
+      { id: 'e', x: b.maxX, y: my, cursor: 'ew-resize' },
+      { id: 'se', x: b.maxX, y: b.maxY, cursor: 'nwse-resize' },
+      { id: 's', x: mx, y: b.maxY, cursor: 'ns-resize' },
+      { id: 'sw', x: b.minX, y: b.maxY, cursor: 'nesw-resize' },
+      { id: 'w', x: b.minX, y: my, cursor: 'ew-resize' },
+    ];
+  }
+
+  findRoomHandleAt(wx, wy) {
+    if (!this.allowResizeRoom || this.tool !== 'select' || this.selected?.kind !== 'room') return null;
+    const floor = getFloor(this.project);
+    const room = floor.rooms.find((r) => r.id === this.selected.id);
+    if (!room || room.locked) return null;
+    const tol = Math.max(0.24, 16 / this.scale);
+    let best = null;
+    let bestDist = tol;
+    for (const h of this.getRoomHandles(room)) {
+      const d = Math.hypot(wx - h.x, wy - h.y);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = { handle: h, room };
+      }
+    }
+    return best;
+  }
+
   getLocalXY(e) {
     const rect = this.canvas.getBoundingClientRect();
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
@@ -446,6 +488,42 @@ export class Editor2D {
       }
 
       // Mode 'select'
+      // 1. Cek handle tarik ukuran ruangan yang sedang terpilih (prioritas tertinggi agar mudah ditarik!)
+      const hitHandle = this.findRoomHandleAt(world.x, world.y);
+      if (hitHandle) {
+        const { handle, room } = hitHandle;
+        const b = getRoomBounds(room);
+        const eps = 0.08;
+        const leftNodes = [];
+        const rightNodes = [];
+        const topNodes = [];
+        const bottomNodes = [];
+        if (this.moveRoomWithWalls && !room.isTerrace) {
+          for (const n of floor.nodes) {
+            if (n.x >= b.minX - eps && n.x <= b.maxX + eps && n.y >= b.minY - eps && n.y <= b.maxY + eps) {
+              if (Math.abs(n.x - b.minX) < eps) leftNodes.push({ id: n.id, x: n.x, y: n.y });
+              if (Math.abs(n.x - b.maxX) < eps) rightNodes.push({ id: n.id, x: n.x, y: n.y });
+              if (Math.abs(n.y - b.minY) < eps) topNodes.push({ id: n.id, x: n.x, y: n.y });
+              if (Math.abs(n.y - b.maxY) < eps) bottomNodes.push({ id: n.id, x: n.x, y: n.y });
+            }
+          }
+        }
+        this.dragState = {
+          kind: 'room-resize',
+          id: room.id,
+          handle: handle.id,
+          origBounds: { ...b },
+          origPoints: room.points.map((p) => ({ x: p.x, y: p.y })),
+          leftNodes,
+          rightNodes,
+          topNodes,
+          bottomNodes,
+          pushedUndo: false,
+        };
+        this.canvas.style.cursor = handle.cursor;
+        return;
+      }
+
       const hitNode = this.findNodeAt(world.x, world.y);
       if (hitNode) {
         this.dragState = { kind: 'node', id: hitNode.id, pushedUndo: false };
@@ -500,6 +578,23 @@ export class Editor2D {
       if (hitRoom) {
         this.selected = { kind: 'room', id: hitRoom.id };
         this.callbacks.onSelect?.(this.selected);
+        if (this.allowMoveRoom && !hitRoom.locked) {
+          this.dragState = {
+            kind: 'room-move',
+            id: hitRoom.id,
+            startWorldX: world.x,
+            startWorldY: world.y,
+            startScreenX: pt.x,
+            startScreenY: pt.y,
+            origPoints: hitRoom.points.map((p) => ({ x: p.x, y: p.y })),
+            origFurn: floor.furniture
+              .filter((f) => pointInPolygon(f.x, f.y, hitRoom.points))
+              .map((f) => ({ id: f.id, x: f.x, y: f.y })),
+            origNodes: null,
+            detached: false,
+            pushedUndo: false,
+          };
+        }
         this.markDirty();
         return;
       }
@@ -543,6 +638,10 @@ export class Editor2D {
       const floor = getFloor(this.project);
 
       if (this.dragState) {
+        if (this.dragState.kind === 'room-move') {
+          const movedPx = Math.hypot(pt.x - this.dragState.startScreenX, pt.y - this.dragState.startScreenY);
+          if (!this.dragState.detached && movedPx < 5) return;
+        }
         if (!this.dragState.pushedUndo) {
           this.callbacks.onBeforeMutate?.();
           this.dragState.pushedUndo = true;
@@ -585,6 +684,102 @@ export class Editor2D {
             st.y = roundCoord(Math.round((world.y + this.dragState.offY) / step) * step);
             this.callbacks.onMutate?.(true);
           }
+        } else if (this.dragState.kind === 'room-move') {
+          const room = floor.rooms.find((r) => r.id === this.dragState.id);
+          if (!room) return;
+          const movedPx = Math.hypot(pt.x - this.dragState.startScreenX, pt.y - this.dragState.startScreenY);
+          if (!this.dragState.detached && movedPx < 5) return;
+
+          if (!this.dragState.detached) {
+            this.dragState.detached = true;
+            if (this.moveRoomWithWalls && !room.isTerrace) {
+              const nodeIds = detachRoomSharedNodes(floor, room);
+              this.dragState.origNodes = floor.nodes
+                .filter((n) => nodeIds.has(n.id))
+                .map((n) => ({ id: n.id, x: n.x, y: n.y }));
+            } else {
+              this.dragState.origNodes = [];
+            }
+          }
+
+          const rawDx = world.x - this.dragState.startWorldX;
+          const rawDy = world.y - this.dragState.startWorldY;
+          const dx = roundCoord(Math.round(rawDx / this.snapGrid) * this.snapGrid);
+          const dy = roundCoord(Math.round(rawDy / this.snapGrid) * this.snapGrid);
+
+          room.points.forEach((p, i) => {
+            p.x = roundCoord(this.dragState.origPoints[i].x + dx);
+            p.y = roundCoord(this.dragState.origPoints[i].y + dy);
+          });
+          for (const on of this.dragState.origNodes) {
+            const node = floor.nodes.find((n) => n.id === on.id);
+            if (node) {
+              node.x = roundCoord(on.x + dx);
+              node.y = roundCoord(on.y + dy);
+            }
+          }
+          for (const ofn of this.dragState.origFurn) {
+            const item = floor.furniture.find((f) => f.id === ofn.id);
+            if (item) {
+              item.x = roundCoord(ofn.x + dx);
+              item.y = roundCoord(ofn.y + dy);
+            }
+          }
+          this.canvas.style.cursor = 'grabbing';
+          this.callbacks.onMutate?.(true);
+        } else if (this.dragState.kind === 'room-resize') {
+          const room = floor.rooms.find((r) => r.id === this.dragState.id);
+          if (!room) return;
+          const ob = this.dragState.origBounds;
+          const hId = this.dragState.handle;
+          const minSize = 0.6;
+          const sx = roundCoord(Math.round(world.x / this.snapGrid) * this.snapGrid);
+          const sy = roundCoord(Math.round(world.y / this.snapGrid) * this.snapGrid);
+
+          let minX = ob.minX;
+          let maxX = ob.maxX;
+          let minY = ob.minY;
+          let maxY = ob.maxY;
+          if (hId.includes('w')) minX = Math.min(ob.maxX - minSize, sx);
+          if (hId.includes('e')) maxX = Math.max(ob.minX + minSize, sx);
+          if (hId.includes('n')) minY = Math.min(ob.maxY - minSize, sy);
+          if (hId.includes('s')) maxY = Math.max(ob.minY + minSize, sy);
+
+          const scaleX = (maxX - minX) / Math.max(0.1, ob.width);
+          const scaleY = (maxY - minY) / Math.max(0.1, ob.depth);
+          room.points.forEach((p, i) => {
+            const op = this.dragState.origPoints[i];
+            p.x = roundCoord(minX + (op.x - ob.minX) * scaleX);
+            p.y = roundCoord(minY + (op.y - ob.minY) * scaleY);
+          });
+
+          if (this.moveRoomWithWalls && !room.isTerrace) {
+            if (hId.includes('w')) {
+              for (const on of this.dragState.leftNodes) {
+                const node = floor.nodes.find((n) => n.id === on.id);
+                if (node) node.x = minX;
+              }
+            }
+            if (hId.includes('e')) {
+              for (const on of this.dragState.rightNodes) {
+                const node = floor.nodes.find((n) => n.id === on.id);
+                if (node) node.x = maxX;
+              }
+            }
+            if (hId.includes('n')) {
+              for (const on of this.dragState.topNodes) {
+                const node = floor.nodes.find((n) => n.id === on.id);
+                if (node) node.y = minY;
+              }
+            }
+            if (hId.includes('s')) {
+              for (const on of this.dragState.bottomNodes) {
+                const node = floor.nodes.find((n) => n.id === on.id);
+                if (node) node.y = maxY;
+              }
+            }
+          }
+          this.callbacks.onMutate?.(true);
         }
         this.markDirty();
         return;
@@ -606,6 +801,15 @@ export class Editor2D {
         this.hoverWorld = world;
         this.hoverWall = null;
         this.hoverSnapNode = null;
+        if (this.tool === 'select' && !this.spaceDown) {
+          const h = this.findRoomHandleAt(world.x, world.y);
+          if (h) {
+            this.canvas.style.cursor = h.handle.cursor;
+          } else {
+            const hr = this.findRoomAt(world.x, world.y);
+            this.canvas.style.cursor = hr && this.allowMoveRoom && !hr.locked ? 'move' : 'default';
+          }
+        }
       }
       this.markDirty();
     };
@@ -652,6 +856,9 @@ export class Editor2D {
       if (this.dragState?.pushedUndo) {
         pruneOrphanNodes(getFloor(this.project));
         this.callbacks.onMutate?.(false);
+        if (this.dragState.kind === 'room-resize' && this.selected?.kind === 'room') {
+          this.callbacks.onSelect?.(this.selected);
+        }
       }
       this.dragState = null;
       this.panPrev = null;
@@ -832,6 +1039,12 @@ export class Editor2D {
       }
     }
 
+    // 6b. Handle tarik ukuran (8 titik) untuk ruangan yang sedang dipilih
+    if (this.tool === 'select' && this.selected?.kind === 'room') {
+      const selRoom = activeFloor.rooms.find((r) => r.id === this.selected.id);
+      if (selRoom) this.drawRoomHandles(ctx, selRoom);
+    }
+
     // 7. Pratinjau alat gambar aktif
     this.drawToolPreview(ctx);
 
@@ -951,6 +1164,55 @@ export class Editor2D {
     ctx.font = `500 ${Math.max(9, fontSize - 2)}px system-ui, sans-serif`;
     ctx.fillStyle = '#475569';
     ctx.fillText(`${area.toFixed(1)} m²`, sc.x, sc.y + fontSize * 0.62);
+    if (room.locked) {
+      ctx.font = '600 10px system-ui, sans-serif';
+      ctx.fillStyle = '#b45309';
+      ctx.fillText('🔒 Terkunci', sc.x, sc.y + fontSize * 1.65);
+    }
+    ctx.restore();
+  }
+
+  drawRoomHandles(ctx, room) {
+    const b = getRoomBounds(room);
+    if (!b) return;
+    const tl = this.worldToScreen(b.minX, b.minY);
+    const br = this.worldToScreen(b.maxX, b.maxY);
+
+    ctx.save();
+    ctx.strokeStyle = room.locked ? '#f59e0b' : '#4f46e5';
+    ctx.lineWidth = 2;
+    ctx.setLineDash(room.locked ? [5, 4] : []);
+    ctx.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+    ctx.setLineDash([]);
+
+    // Label ukuran L × P di tepi atas ruangan terpilih
+    const dimLabel = `${b.width.toFixed(2)} × ${b.depth.toFixed(2)} m`;
+    ctx.font = '700 11px system-ui, sans-serif';
+    const tw = ctx.measureText(dimLabel).width;
+    const lx = (tl.x + br.x) / 2;
+    const ly = tl.y - 16;
+    ctx.fillStyle = room.locked ? '#b45309' : '#4f46e5';
+    ctx.beginPath();
+    ctx.roundRect ? ctx.roundRect(lx - tw / 2 - 7, ly - 9, tw + 14, 18, 9) : ctx.rect(lx - tw / 2 - 7, ly - 9, tw + 14, 18);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(dimLabel, lx, ly);
+
+    // Gambar 8 titik tarik (hanya jika tidak terkunci & allowResizeRoom aktif)
+    if (this.allowResizeRoom && !room.locked) {
+      const handles = this.getRoomHandles(room);
+      const sz = 10;
+      for (const h of handles) {
+        const sp = this.worldToScreen(h.x, h.y);
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#4f46e5';
+        ctx.lineWidth = 2.2;
+        ctx.fillRect(sp.x - sz / 2, sp.y - sz / 2, sz, sz);
+        ctx.strokeRect(sp.x - sz / 2, sp.y - sz / 2, sz, sz);
+      }
+    }
     ctx.restore();
   }
 
@@ -1257,6 +1519,51 @@ export class Editor2D {
           ctx.strokeStyle = '#0f172a';
           ctx.lineWidth = 1.4;
           ctx.strokeRect(-wPx * 0.38, -dPx * 0.35, wPx * 0.76, dPx * 0.7);
+        }
+      } else if (item.kind === 'wood-loft') {
+        // Loft kayu dalam ruangan: papan kayu hangat + balok depan gelap + rel & tangga geser kiri
+        ctx.fillStyle = item.color || '#a87442';
+        ctx.fillRect(-wPx / 2, -dPx / 2, wPx, dPx);
+        // Garis serat/papan kayu horizontal
+        ctx.strokeStyle = 'rgba(62, 40, 23, 0.25)';
+        ctx.lineWidth = 1;
+        const planks = Math.max(4, Math.round(item.depth / 0.28));
+        for (let i = 1; i < planks; i++) {
+          const py = -dPx / 2 + (dPx * i) / planks;
+          ctx.beginPath();
+          ctx.moveTo(-wPx / 2 + 1, py);
+          ctx.lineTo(wPx / 2 - 1, py);
+          ctx.stroke();
+        }
+        // Balok tepi depan cokelat tua + bingkai
+        ctx.fillStyle = '#3e2817';
+        const beamPx = Math.max(4, Math.min(8, 0.1 * this.scale));
+        ctx.fillRect(-wPx / 2, dPx / 2 - beamPx, wPx, beamPx);
+        ctx.strokeStyle = '#3e2817';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(-wPx / 2, -dPx / 2, wPx, dPx);
+        // Garis rel besi hitam di depan balok
+        ctx.strokeStyle = '#18181b';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-wPx / 2 + 4, dPx / 2 + 3);
+        ctx.lineTo(wPx / 2 - 4, dPx / 2 + 3);
+        ctx.stroke();
+        // Simbol tangga kayu gelap miring di sisi kiri depan
+        const lw = Math.min(wPx * 0.2, 0.56 * this.scale);
+        const lLen = Math.min(dPx * 0.42, 0.78 * this.scale);
+        const lx = -wPx / 2 + Math.min(0.24 * this.scale, wPx * 0.08);
+        ctx.fillStyle = 'rgba(42, 39, 36, 0.85)';
+        ctx.fillRect(lx, dPx / 2 + 2, 3.5, lLen);
+        ctx.fillRect(lx + lw - 3.5, dPx / 2 + 2, 3.5, lLen);
+        ctx.strokeStyle = '#2a2724';
+        ctx.lineWidth = 1.6;
+        for (let i = 1; i <= 4; i++) {
+          const sy = dPx / 2 + 2 + (lLen * i) / 5;
+          ctx.beginPath();
+          ctx.moveTo(lx, sy);
+          ctx.lineTo(lx + lw, sy);
+          ctx.stroke();
         }
       } else if (item.kind === 'mezzanine') {
         // Lantai mezzanine putih + garis railing gelap + simbol tangga kiri

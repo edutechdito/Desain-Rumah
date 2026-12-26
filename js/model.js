@@ -2,17 +2,6 @@
 // Satuan: 1 unit = 1 meter.
 // Sistem koordinat: 2D (x, y) -> 3D (x, z), tinggi 3D = y_3d (ke atas).
 
-export const ROOM_PRESETS = [
-  { id: 'tamu', label: 'R. Tamu', icon: '🛋', width: 4.5, depth: 4.0, floorMaterial: 'tile', floorColor: '#eae3d8', isTerrace: false },
-  { id: 'tidur', label: 'K. Tidur', icon: '🛏', width: 3.5, depth: 3.5, floorMaterial: 'wood', floorColor: '#c49a6c', isTerrace: false },
-  { id: 'dapur', label: 'Dapur', icon: '🍳', width: 3.5, depth: 3.0, floorMaterial: 'tile', floorColor: '#ded8ce', isTerrace: false },
-  { id: 'km', label: 'K. Mandi', icon: '🚿', width: 2.0, depth: 2.0, floorMaterial: 'bathroom', floorColor: '#cbd5e1', isTerrace: false },
-  { id: 'teras', label: 'Teras', icon: '🟫', width: 4.0, depth: 2.0, floorMaterial: 'concrete', floorColor: '#b0b8c1', isTerrace: true },
-  { id: 'balkon', label: 'Balkon', icon: '🌇', width: 4.0, depth: 2.0, floorMaterial: 'concrete', floorColor: '#aeb6bf', isTerrace: true },
-  { id: 'kerja', label: 'R. Kerja', icon: '💼', width: 3.0, depth: 3.0, floorMaterial: 'wood', floorColor: '#c79f72', isTerrace: false },
-  { id: 'carport', label: 'Carport', icon: '🚗', width: 3.5, depth: 5.0, floorMaterial: 'concrete', floorColor: '#94a3b8', isTerrace: true },
-];
-
 export const MAX_FLOORS = 2;
 export const DEFAULT_WALL_HEIGHT = 3.2;
 export const SLAB_THICKNESS = 0.15;
@@ -39,6 +28,7 @@ export const FURNITURE_CATALOG = [
   { kind: 'floor-lamp', category: 'tamu', label: 'Lampu Berdiri', width: 0.42, depth: 0.42, height: 1.6, color: '#fbbf24' },
   { kind: 'ac', category: 'tamu', label: 'AC Split', width: 0.92, depth: 0.24, height: 0.3, color: '#f8fafc' },
   { kind: 'mezzanine', category: 'tamu', label: 'Mezzanine / Loft', width: 4.5, depth: 2.8, height: 3.45, color: '#18181b' },
+  { kind: 'wood-loft', category: 'tamu', label: 'Loft Kayu & Tangga', width: 3.2, depth: 2.2, height: 2.35, color: '#a87442' },
 
   // Kamar Tidur & Kerja
   { kind: 'bed', category: 'kamar', label: 'Kasur Queen', width: 1.8, depth: 2.05, height: 0.6, color: '#60a5fa' },
@@ -609,55 +599,162 @@ export function getDetailedAreaSummary(project) {
   };
 }
 
-export function resizeRoom(floor, roomId, dw, dd) {
-  const room = floor.rooms.find((r) => r.id === roomId);
-  if (!room || !room.points || room.points.length < 3) return false;
+export function getRoomBounds(room) {
+  if (!room || !room.points || room.points.length === 0) return null;
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (const p of room.points) {
     minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
     minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
   }
-  const curW = Math.max(0.5, maxX - minX);
-  const curD = Math.max(0.5, maxY - minY);
-  const newW = Math.max(1.0, Math.min(25, roundCoord(curW + dw)));
-  const newD = Math.max(1.0, Math.min(25, roundCoord(curD + dd)));
-  const sx = newW / curW;
-  const sy = newD / curD;
+  return {
+    minX,
+    maxX,
+    minY,
+    maxY,
+    width: Math.max(0.2, maxX - minX),
+    depth: Math.max(0.2, maxY - minY),
+    cx: (minX + maxX) / 2,
+    cy: (minY + maxY) / 2,
+  };
+}
 
-  // Juga sesuaikan node dinding yang tepat berada di batas ruangan (jika hanya milik ruangan ini)
-  const eps = 0.04;
-  for (const p of room.points) {
-    p.x = roundCoord(minX + (p.x - minX) * sx);
-    p.y = roundCoord(minY + (p.y - minY) * sy);
+function isPointOnRoomBoundary(x, y, room, eps = 0.08) {
+  if (!room || !room.points || room.points.length < 3) return false;
+  for (let i = 0; i < room.points.length; i++) {
+    const a = room.points[i];
+    const b = room.points[(i + 1) % room.points.length];
+    if (distToSegment(x, y, a.x, a.y, b.x, b.y).dist <= eps) return true;
   }
+  return false;
+}
+
+export function isWallOnRoomBoundary(floor, wall, room, eps = 0.09) {
+  const ep = getWallEndpoints(floor, wall);
+  if (!ep) return false;
+  const mx = (ep.a.x + ep.b.x) / 2;
+  const my = (ep.a.y + ep.b.y) / 2;
+  return (
+    isPointOnRoomBoundary(ep.a.x, ep.a.y, room, eps) &&
+    isPointOnRoomBoundary(ep.b.x, ep.b.y, room, eps) &&
+    isPointOnRoomBoundary(mx, my, room, eps)
+  );
+}
+
+// Memisahkan node/dinding ruangan dari ruangan lain saat digeser agar tidak menarik dinding miring
+export function detachRoomSharedNodes(floor, room) {
+  const otherRooms = floor.rooms.filter((r) => r.id !== room.id && !r.isTerrace);
+  const eps = 0.09;
+  const roomNodeIds = new Set();
   for (const n of floor.nodes) {
-    if (n.x >= minX - eps && n.x <= maxX + eps && n.y >= minY - eps && n.y <= maxY + eps) {
-      if (Math.abs(n.x - maxX) < eps) n.x = roundCoord(minX + newW);
-      if (Math.abs(n.y - maxY) < eps) n.y = roundCoord(minY + newD);
+    if (isPointOnRoomBoundary(n.x, n.y, room, eps)) {
+      roomNodeIds.add(n.id);
+    }
+  }
+  const sharedNodeMap = new Map(); // oldNodeId -> clonedNodeId
+  for (const nId of roomNodeIds) {
+    const n = getNodeById(floor, nId);
+    if (!n) continue;
+    const touchedByOther = otherRooms.some((or) => isPointOnRoomBoundary(n.x, n.y, or, eps));
+    if (touchedByOther) {
+      const clone = { id: genId('n'), x: n.x, y: n.y };
+      floor.nodes.push(clone);
+      sharedNodeMap.set(n.id, clone.id);
+    }
+  }
+  if (sharedNodeMap.size === 0) return roomNodeIds;
+
+  const newWalls = [];
+  for (const w of floor.walls) {
+    const onThis = isWallOnRoomBoundary(floor, w, room, eps);
+    if (!onThis) continue;
+    const onOther = otherRooms.some((or) => isWallOnRoomBoundary(floor, w, or, eps));
+    if (onOther) {
+      // Dinding bersama: biarkan dinding asli untuk ruang lain, buat salinan untuk ruang ini
+      newWalls.push({
+        id: genId('w'),
+        a: sharedNodeMap.get(w.a) || w.a,
+        b: sharedNodeMap.get(w.b) || w.b,
+        thickness: w.thickness,
+        height: w.height,
+        color: w.color,
+      });
+    } else {
+      // Dinding eksklusif milik ruang ini: sambungkan ke node hasil klon
+      if (sharedNodeMap.has(w.a)) w.a = sharedNodeMap.get(w.a);
+      if (sharedNodeMap.has(w.b)) w.b = sharedNodeMap.get(w.b);
+    }
+  }
+  for (const nw of newWalls) floor.walls.push(nw);
+
+  // Kembalikan kumpulan ID node yang eksklusif bergerak bersama ruangan ini
+  const resultIds = new Set();
+  for (const nId of roomNodeIds) {
+    resultIds.add(sharedNodeMap.get(nId) || nId);
+  }
+  return resultIds;
+}
+
+export function translateRoom(floor, roomId, dx, dy, moveWithWalls = true) {
+  const room = floor.rooms.find((r) => r.id === roomId);
+  if (!room || (!dx && !dy)) return false;
+
+  const origPts = room.points.map((p) => ({ x: p.x, y: p.y }));
+  let moveNodeIds = new Set();
+  if (moveWithWalls && !room.isTerrace) {
+    moveNodeIds = detachRoomSharedNodes(floor, room);
+  }
+
+  for (const p of room.points) {
+    p.x = roundCoord(p.x + dx);
+    p.y = roundCoord(p.y + dy);
+  }
+  if (moveWithWalls && !room.isTerrace) {
+    for (const n of floor.nodes) {
+      if (moveNodeIds.has(n.id)) {
+        n.x = roundCoord(n.x + dx);
+        n.y = roundCoord(n.y + dy);
+      }
+    }
+  }
+  for (const f of floor.furniture) {
+    if (pointInPolygon(f.x, f.y, origPts)) {
+      f.x = roundCoord(f.x + dx);
+      f.y = roundCoord(f.y + dy);
     }
   }
   return true;
 }
 
-export function addRoomFromPreset(project, preset) {
-  const floor = getFloor(project);
-  const b = getFloorBoundsByNum(project, project.activeFloor);
-  const startX = b ? roundCoord(b.maxX + 0.5) : 0;
-  const startY = b ? roundCoord(b.minY) : 0;
-  if (preset.isTerrace) {
-    return addFloorSlab(floor, startX, startY, startX + preset.width, startY + preset.depth, {
-      name: preset.label,
-      floorMaterial: preset.floorMaterial,
-      floorColor: preset.floorColor,
-      isFloor2: project.activeFloor === 2,
-    });
+export function setRoomSize(floor, roomId, targetW, targetD, moveWithWalls = true) {
+  const room = floor.rooms.find((r) => r.id === roomId);
+  const b = getRoomBounds(room);
+  if (!room || !b) return false;
+  const newW = Math.max(0.6, Math.min(25, roundCoord(Number(targetW) || b.width)));
+  const newD = Math.max(0.6, Math.min(25, roundCoord(Number(targetD) || b.depth)));
+  const sx = newW / b.width;
+  const sy = newD / b.depth;
+  const eps = 0.08;
+
+  if (moveWithWalls && !room.isTerrace) {
+    for (const n of floor.nodes) {
+      if (n.x >= b.minX - eps && n.x <= b.maxX + eps && n.y >= b.minY - eps && n.y <= b.maxY + eps) {
+        if (Math.abs(n.x - b.maxX) < eps) n.x = roundCoord(b.minX + newW);
+        if (Math.abs(n.y - b.maxY) < eps) n.y = roundCoord(b.minY + newD);
+      }
+    }
   }
-  return addRoomBox(floor, startX, startY, startX + preset.width, startY + preset.depth, {
-    name: preset.label,
-    floorMaterial: preset.floorMaterial,
-    floorColor: preset.floorColor,
-    height: project.activeFloor === 2 ? project.floor2Height || 3.0 : project.wallHeight || DEFAULT_WALL_HEIGHT,
-  });
+  for (const p of room.points) {
+    p.x = roundCoord(b.minX + (p.x - b.minX) * sx);
+    p.y = roundCoord(b.minY + (p.y - b.minY) * sy);
+  }
+  return true;
+}
+
+export function resizeRoom(floor, roomId, dw, dd, moveWithWalls = true) {
+  const room = floor.rooms.find((r) => r.id === roomId);
+  const b = getRoomBounds(room);
+  if (!room || !b) return false;
+  return setRoomSize(floor, roomId, b.width + dw, b.depth + dd, moveWithWalls);
 }
 
 export function hasFloor2Content(project) {
